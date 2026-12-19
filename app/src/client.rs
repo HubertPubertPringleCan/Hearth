@@ -535,23 +535,39 @@ fn decode_later(shared: &Arc<Mutex<Shared>>, pending: Option<(u64, Vec<u8>)>, ct
     });
 }
 
-/// Ask the desktop's file picker for files to send (works inside sandboxes too).
-pub fn pick_files() -> Vec<PathBuf> {
-    use ashpd::desktop::file_chooser::{OpenFileOptions, SelectedFiles};
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
-        return Vec::new();
-    };
+/// Ask the desktop's file picker for files (works inside sandboxes too). `parent` is Hearth's
+/// window: without it KDE may open the picker behind the window, so it looks like nothing happened.
+/// Closing the picker without choosing gives an empty list; a picker that can't open gives the
+/// reason, so it can be shown instead of silently doing nothing.
+pub fn pick_files(title: &str, parent: Option<ashpd::WindowIdentifier>, images_only: bool) -> Result<Vec<PathBuf>, String> {
+    use ashpd::desktop::file_chooser::{FileFilter, OpenFileOptions};
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(async {
-        let Ok(proxy) = ashpd::desktop::file_chooser::FileChooserProxy::new().await else {
-            return Vec::new();
+        let proxy = ashpd::desktop::file_chooser::FileChooserProxy::new()
+            .await
+            .map_err(|e| format!("This desktop has no file picker Hearth can use ({e}). You can drop files on the window instead."))?;
+        let mut opts = OpenFileOptions::default().set_multiple(!images_only).set_modal(true);
+        let pictures = FileFilter::new("Pictures")
+            .mimetype("image/png")
+            .mimetype("image/jpeg")
+            .mimetype("image/gif")
+            .mimetype("image/webp")
+            .mimetype("image/bmp");
+        opts = if images_only {
+            opts.set_filters([pictures])
+        } else {
+            opts.set_filters([FileFilter::new("All files").glob("*"), pictures])
         };
         let req = proxy
-            .open_file(None, "Send files", OpenFileOptions::default().set_multiple(true).set_modal(true))
-            .await;
-        let files: Option<SelectedFiles> = req.ok().and_then(|r| r.response().ok());
-        files
-            .map(|f| f.uris().iter().filter_map(|u| uri_to_path(u.as_str())).collect())
-            .unwrap_or_default()
+            .open_file(parent.as_ref(), title, opts)
+            .await
+            .map_err(|e| format!("The file picker didn't open: {e}. You can drop files on the window instead."))?;
+        match req.response() {
+            Ok(f) => Ok(f.uris().iter().filter_map(|u| uri_to_path(u.as_str())).collect()),
+            // Closed without choosing anything.
+            Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => Ok(Vec::new()),
+            Err(e) => Err(format!("The file picker failed: {e}")),
+        }
     })
 }
 

@@ -15,6 +15,7 @@ mod server;
 mod settings;
 mod tailnet;
 mod testbot;
+mod tray;
 mod ui;
 mod web;
 
@@ -192,6 +193,14 @@ fn main() {
         println!("test person: {}", bot.status.lock().unwrap());
         return;
     }
+    if args.iter().any(|a| a == "--media-check") {
+        media::media_check();
+        return;
+    }
+    if args.iter().any(|a| a == "--stream-bench") {
+        media::stream_bench();
+        return;
+    }
     if args.iter().any(|a| a == "--portal-check") {
         media::portal_check();
         return;
@@ -218,6 +227,10 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from);
 
+    // Already open (perhaps hidden in the tray)? Bring that window forward instead.
+    if screenshot.is_none() && tray::hand_over_to_running() {
+        return;
+    }
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Hearth")
         .with_app_id("hearth")

@@ -423,10 +423,9 @@ impl HearthApp {
                                 ui.painter().rect(rect, CornerRadius::same(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, C_LIVE), egui::StrokeKind::Inside);
                                 let mut drew = false;
                                 if self.watching.contains(&m.id) {
-                                    if let Some((tex, _, _)) = self.refresh_stream_texture(&ctx, m.id) {
-                                        let ts = tex.resolution_vec2();
+                                    if let Some((frame, ts, _, _)) = self.stream_picture(m.id) {
                                         let s = ((rect.width() - 8.0) / ts.x).min((rect.height() - 8.0) / ts.y);
-                                        ui.painter().image(tex.id(), Rect::from_center_size(rect.center(), ts * s), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                                        self.video.paint(&ui.painter_at(rect), Rect::from_center_size(rect.center(), ts * s), m.id, frame);
                                         drew = true;
                                     }
                                 }
@@ -602,11 +601,12 @@ impl HearthApp {
                     });
                 });
             });
-        if attach && self.picking.is_none() {
+        // A new press always opens a new picker (an earlier one that never answered is dropped).
+        if attach {
             let (tx, rx) = std::sync::mpsc::channel();
-            let c2 = ctx.clone();
+            let (c2, parent) = (ctx.clone(), self.parent_window());
             std::thread::spawn(move || {
-                let _ = tx.send(pick_files());
+                let _ = tx.send(pick_files("Send pictures or files", parent, false));
                 c2.request_repaint();
             });
             self.picking = Some((rx, channel));
@@ -776,31 +776,19 @@ impl HearthApp {
 
     // ------------------------------------------------------------ stage
 
-    pub(super) fn refresh_stream_texture(&mut self, ctx: &egui::Context, user: u32) -> Option<(TextureHandle, f32, f32)> {
+    /// The latest decoded picture of a watched stream: the picture itself, its size, the pictures
+    /// shown per second and the incoming kbps. None until the first picture is decoded.
+    pub(super) fn stream_picture(&self, user: u32) -> Option<(Arc<std::sync::Mutex<media::VideoFrame>>, egui::Vec2, f32, f32)> {
         let client = self.client.as_ref()?;
         let video = client.video.lock().unwrap();
-        let d = video.get(&user)?;
-        let f = d.frame.lock().unwrap();
-        if f.seq == 0 || f.rgba.len() != (f.width * f.height * 4) as usize {
-            return self.stream_tex.get(&user).map(|(t, _)| (t.clone(), 0.0, 0.0));
+        let frame = video.get(&user)?.frame.clone();
+        let f = frame.lock().unwrap();
+        if f.seq == 0 {
+            return None;
         }
-        let (fps, kbps) = (f.fps, f.kbps_in);
-        let entry = self.stream_tex.get(&user).map(|(t, s)| (t.clone(), *s));
-        match entry {
-            Some((tex, seq)) if seq == f.seq => Some((tex, fps, kbps)),
-            other => {
-                let img = ColorImage::from_rgba_premultiplied([f.width as usize, f.height as usize], &f.rgba);
-                let tex = match other {
-                    Some((mut tex, _)) => {
-                        tex.set(img, TextureOptions::LINEAR);
-                        tex
-                    }
-                    None => ctx.load_texture(format!("stream{user}"), img, TextureOptions::LINEAR),
-                };
-                self.stream_tex.insert(user, (tex.clone(), f.seq));
-                Some((tex, fps, kbps))
-            }
-        }
+        let out = (vec2(f.width as f32, f.height as f32), f.fps, f.kbps_in);
+        drop(f);
+        Some((frame, out.0, out.1, out.2))
     }
 
     fn stage(&mut self, ui: &mut Ui) {
@@ -889,7 +877,7 @@ impl HearthApp {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn tile(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, m: &Member, me: u32, focused: bool, actions: &mut Vec<(u32, &'static str)>) {
+    fn tile(&mut self, ui: &mut Ui, _ctx: &egui::Context, rect: Rect, m: &Member, me: u32, focused: bool, actions: &mut Vec<(u32, &'static str)>) {
         let info = m.stream.clone().unwrap_or(StreamInfo { width: 16, height: 9, fps: 0, kbps: 0, encoder: String::new(), audio: false });
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(10), Color32::BLACK);
@@ -897,12 +885,11 @@ impl HearthApp {
         let resp = ui.interact(rect, ui.scope_id().with(("tile", m.id)), Sense::click());
         let mut stats = String::new();
         if watching {
-            match self.refresh_stream_texture(ctx, m.id) {
-                Some((tex, fps, kbps)) => {
-                    let ts = tex.resolution_vec2();
+            match self.stream_picture(m.id) {
+                Some((frame, ts, fps, kbps)) => {
                     let scale = (rect.width() / ts.x).min(rect.height() / ts.y);
                     let r = Rect::from_center_size(rect.center(), ts * scale);
-                    painter.image(tex.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                    self.video.paint(&painter, r, m.id, frame);
                     let (recv, lost) = self
                         .client
                         .as_ref()

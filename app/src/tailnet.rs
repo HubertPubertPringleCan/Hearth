@@ -407,6 +407,25 @@ pub fn create_share_link(token: &str, device_id: &str) -> Result<String, String>
         .ok_or_else(|| "Tailscale didn't return an invite link.".into())
 }
 
+/// True when this computer can reach the internet: any of a few well-known public addresses
+/// accepts a connection within 2 seconds (nothing is sent). Checked in parallel.
+pub fn internet_reachable() -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    let (tx, rx) = std::sync::mpsc::channel();
+    for addr in ["1.1.1.1:443", "8.8.8.8:443", "9.9.9.9:443"] {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let ok = addr
+                .parse::<SocketAddr>()
+                .map(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_secs(2)).is_ok())
+                .unwrap_or(false);
+            let _ = tx.send(ok);
+        });
+    }
+    drop(tx);
+    rx.iter().any(|ok| ok)
+}
+
 /// What the connection doctor found.
 #[derive(Clone, Debug, Default)]
 pub struct Diagnosis {

@@ -76,13 +76,27 @@ impl Drop for TestStream {
     }
 }
 
+/// The test stream's size, rate and bitrate: HEARTH_TEST_STREAM="WIDTHxHEIGHT@FPS:KBPS"
+/// (default 1280x720@30:3000), for trying high-rate streams like 1920x1080@240:35000.
+fn test_stream_settings() -> (u32, u32, u32, u32) {
+    let spec = std::env::var("HEARTH_TEST_STREAM").unwrap_or_default();
+    let parse = || -> Option<(u32, u32, u32, u32)> {
+        let (size, rest) = spec.split_once('@')?;
+        let (w, h) = size.split_once('x')?;
+        let (fps, kbps) = rest.split_once(':')?;
+        Some((w.parse().ok()?, h.parse().ok()?, fps.parse().ok()?, kbps.parse().ok()?))
+    };
+    parse().unwrap_or((1280, 720, 30, 3000))
+}
+
 fn start_stream(outbox: Arc<Outbox>, caps: &Capabilities) -> Result<TestStream, String> {
-    let q = Quality { height: 720, fps: 30, kbps: 3000, encoder: "auto".into() };
+    let (w, h, fps, kbps) = test_stream_settings();
+    let q = Quality { height: h, fps, kbps, encoder: std::env::var("HEARTH_TEST_ENCODER").unwrap_or_else(|_| "auto".into()) };
     let kind = media::pick_encoder(&q, caps).ok_or("no video encoder")?;
-    let mut child = media::spawn_test_pattern(&kind, &q).map_err(|e| e.to_string())?;
+    let mut child = media::spawn_test_pattern(&kind, &q, (w, h)).map_err(|e| e.to_string())?;
     let mut out = child.stdout.take().ok_or("no output")?;
     outbox.send(&C2S::StartStream {
-        info: StreamInfo { width: 1280, height: 720, fps: 30, kbps: 3000, encoder: kind_id(&kind).into(), audio: false },
+        info: StreamInfo { width: w, height: h, fps, kbps, encoder: kind_id(&kind).into(), audio: false },
     });
     std::thread::spawn(move || {
         let mut chunker = NalChunker::default();
@@ -195,6 +209,16 @@ fn run(
                             });
                         }
                         *status.lock().unwrap() = "In the call, repeating what it hears".into();
+                        // Automated checks: with HEARTH_TEST_STREAM set, stream right away.
+                        if std::env::var_os("HEARTH_TEST_STREAM").is_some() && test_stream.is_none() {
+                            match start_stream(outbox.clone(), &caps) {
+                                Ok(s) => {
+                                    test_stream = Some(s);
+                                    *status.lock().unwrap() = "In the call, streaming a test picture".into();
+                                }
+                                Err(e) => *status.lock().unwrap() = format!("couldn't start the test stream: {e}"),
+                            }
+                        }
                         ctx.request_repaint();
                     }
                     S2C::MemberUpdated { member } | S2C::MemberJoined { member } => {

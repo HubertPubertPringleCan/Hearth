@@ -5,6 +5,7 @@ mod home;
 mod meshui;
 mod network;
 mod server;
+mod video;
 mod windows;
 
 use crate::audio::{AudioEngine, AudioTest, VoiceSettings};
@@ -159,6 +160,21 @@ pub fn dot_label(ui: &mut Ui, text: RichText, color: Color32) {
     ui.label(text);
 }
 
+/// A red warning triangle with an exclamation mark, `size` pixels tall.
+pub fn warning_sign(ui: &mut Ui, size: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size * 1.1, size), Sense::hover());
+    let p = ui.painter();
+    let (top, left, right) = (
+        egui::pos2(rect.center().x, rect.top() + 1.0),
+        egui::pos2(rect.left() + 1.0, rect.bottom() - 1.0),
+        egui::pos2(rect.right() - 1.0, rect.bottom() - 1.0),
+    );
+    p.add(egui::Shape::convex_polygon(vec![top, right, left], C_LIVE, Stroke::new(2.0, Color32::from_rgb(0xff, 0x7a, 0x7e))));
+    let c = egui::pos2(rect.center().x, rect.top() + size * 0.62);
+    p.text(c, Align2::CENTER_CENTER, "!", FontId::proportional(size * 0.62), Color32::WHITE);
+    resp
+}
+
 pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).color(Color32::WHITE).strong())
         .fill(C_ACCENT)
@@ -262,7 +278,8 @@ pub struct HearthApp {
     decoder_attempts: HashMap<u32, usize>,
     thumbs: HashMap<u64, TextureHandle>,
     fulls: HashMap<u64, TextureHandle>,
-    stream_tex: HashMap<u32, (TextureHandle, u64)>,
+    /// Draws streams on the graphics card.
+    video: video::VideoRenderer,
     avatar_tex: HashMap<u64, Option<TextureHandle>>,
     image_viewer: Option<u64>,
     share: Option<ShareHandle>,
@@ -271,8 +288,10 @@ pub struct HearthApp {
     my_call: Option<u32>,
     muted: bool,
     deafened: bool,
-    picking: Option<(Receiver<Vec<PathBuf>>, u32)>,
-    picking_avatar: Option<Receiver<Vec<PathBuf>>>,
+    picking: Option<(Receiver<Result<Vec<PathBuf>, String>>, u32)>,
+    picking_avatar: Option<Receiver<Result<Vec<PathBuf>, String>>>,
+    /// This window's handles (refreshed every frame), so desktop pickers open on top of it.
+    window_handles: Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)>,
     member_popup: Option<u32>,
     toasts: Vec<Toast>,
     upload_progress: f32,
@@ -338,6 +357,12 @@ pub struct HearthApp {
     /// The connection doctor's findings.
     diagnosis: Arc<std::sync::Mutex<Option<crate::tailnet::Diagnosis>>>,
     diagnosing: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the internet is reachable (None until the first check).
+    online: Arc<std::sync::Mutex<Option<bool>>>,
+    online_checked: Option<Instant>,
+    online_checking: Arc<std::sync::atomic::AtomicBool>,
+    /// "Use Hearth offline anyway" was pressed: stop greying out the home screen until back online.
+    offline_dismissed: bool,
 }
 
 /// Draw a QR code for `text`, `size` pixels wide.
@@ -365,6 +390,9 @@ impl HearthApp {
         setup_style(&cc.egui_ctx);
         let settings = Settings::load();
         let _ = media::capabilities(); // start checking encoders in the background
+        if screenshot.is_none() {
+            crate::tray::start(&cc.egui_ctx);
+        }
         let join_addr = settings.saved.last().map(|s| s.addr.clone()).unwrap_or_default();
         let draft = settings.quality.clone();
         let host_status = settings.hosted.iter().map(hosting::status).collect();
@@ -387,7 +415,7 @@ impl HearthApp {
             decoder_attempts: HashMap::new(),
             thumbs: HashMap::new(),
             fulls: HashMap::new(),
-            stream_tex: HashMap::new(),
+            video: video::VideoRenderer::default(),
             avatar_tex: HashMap::new(),
             image_viewer: None,
             share: None,
@@ -398,6 +426,7 @@ impl HearthApp {
             deafened: false,
             picking: None,
             picking_avatar: None,
+            window_handles: None,
             member_popup: None,
             toasts: Vec::new(),
             upload_progress: 0.0,
@@ -442,6 +471,10 @@ impl HearthApp {
             pending_join: Arc::new(std::sync::Mutex::new(None)),
             diagnosis: Arc::new(std::sync::Mutex::new(None)),
             diagnosing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            online: Arc::new(std::sync::Mutex::new(None)),
+            online_checked: None,
+            online_checking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            offline_dismissed: false,
         };
         if let Some(addr) = connect {
             app.connect(&cc.egui_ctx, addr, String::new());
@@ -493,7 +526,6 @@ impl HearthApp {
             c.disconnect();
         }
         self.watching.clear();
-        self.stream_tex.clear();
         self.thumbs.clear();
         self.fulls.clear();
         self.my_call = None;
@@ -587,6 +619,15 @@ impl HearthApp {
                 ctx2.request_repaint();
             });
         }
+        // Internet check: often while offline (to notice coming back quickly), rarely otherwise.
+        let offline_now = *self.online.lock().unwrap() == Some(false);
+        let every = if offline_now { Duration::from_secs(4) } else { Duration::from_secs(15) };
+        if self.online_checked.map_or(true, |t| t.elapsed() > every) {
+            self.check_online(ctx);
+        }
+        if *self.online.lock().unwrap() == Some(true) {
+            self.offline_dismissed = false;
+        }
         if self.mesh_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(10)) {
             self.mesh_checked = Some(Instant::now());
             let (cell, ctx2) = (self.mesh.clone(), ctx.clone());
@@ -620,23 +661,36 @@ impl HearthApp {
             }
         }
         if let Some((rx, channel)) = &self.picking {
-            if let Ok(files) = rx.try_recv() {
+            if let Ok(picked) = rx.try_recv() {
                 let channel = *channel;
                 self.picking = None;
-                if let Some(c) = &self.client {
-                    for f in files {
-                        c.upload(f, channel, String::new());
+                match picked {
+                    Ok(files) => {
+                        if let Some(c) = &self.client {
+                            for f in files {
+                                c.upload(f, channel, String::new());
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        crate::settings::log_line(&format!("file picker: {e}"));
+                        self.toast(e);
                     }
                 }
             }
         }
         if let Some(rx) = &self.picking_avatar {
-            if let Ok(files) = rx.try_recv() {
+            if let Ok(picked) = rx.try_recv() {
                 self.picking_avatar = None;
-                if let Some(f) = files.first() {
-                    match make_avatar(f) {
+                match picked.as_deref().map(|f| f.first()) {
+                    Ok(Some(f)) => match make_avatar(f) {
                         Ok(b64) => self.profile_draft.avatar = Some(b64),
                         Err(e) => self.toast(format!("Couldn't use that picture: {e}")),
+                    },
+                    Ok(None) => {}
+                    Err(e) => {
+                        let e = e.clone();
+                        self.toast(e);
                     }
                 }
             }
@@ -764,7 +818,6 @@ impl HearthApp {
         let gone: Vec<u32> = self.watching.iter().copied().filter(|u| !wanted.iter().any(|(w, _)| w == u)).collect();
         for u in gone {
             self.watching.remove(&u);
-            self.stream_tex.remove(&u);
             if self.focus_stream == Some(u) {
                 self.focus_stream = None;
                 self.theater = false;
@@ -845,6 +898,38 @@ impl HearthApp {
                 desktop_notify(format!("{who} · {server}"), body);
             }
         }
+    }
+
+    /// Check in the background whether the internet is reachable.
+    pub(super) fn check_online(&mut self, ctx: &egui::Context) {
+        self.online_checked = Some(Instant::now());
+        if self.online_checking.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let (cell, busy, ctx2) = (self.online.clone(), self.online_checking.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            // HEARTH_FORCE_OFFLINE: test hook for checking the offline screen in pictures.
+            let now = std::env::var_os("HEARTH_FORCE_OFFLINE").is_none() && crate::tailnet::internet_reachable();
+            let before = cell.lock().unwrap().replace(now);
+            if before != Some(now) {
+                crate::settings::log_line(if now { "back online" } else { "offline: the internet can't be reached" });
+                // Network state follows the connection: look again right away.
+                ctx2.request_repaint();
+            }
+            busy.store(false, std::sync::atomic::Ordering::Relaxed);
+            ctx2.request_repaint();
+        });
+    }
+
+    /// Offline with no private network: friends can't reach this computer and nothing remote can
+    /// be joined, so the home screen says so loudly.
+    pub(super) fn offline(&self) -> bool {
+        if *self.online.lock().unwrap() != Some(false) {
+            return false;
+        }
+        // Tailscale may still claim "connected" for a while after the internet drops, but it
+        // can't carry anything without it, so offline counts regardless.
+        true
     }
 
     /// Check the private network (and secure addresses) without holding up the window.
@@ -944,6 +1029,16 @@ impl HearthApp {
         client.send(&C2S::LeaveCall);
     }
 
+    /// Hearth's window as the desktop's portals know it, so a file or screen picker opens on top
+    /// of the window instead of (on KDE) possibly behind it.
+    pub(super) fn parent_window(&self) -> Option<ashpd::WindowIdentifier> {
+        let (w, d) = self.window_handles?;
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(2), ashpd::WindowIdentifier::from_raw_handle(&w, Some(&d))).await.ok().flatten()
+        })
+    }
+
     fn start_share(&mut self, ctx: &egui::Context) {
         let Some(client) = &self.client else { return };
         let me = client.shared.lock().unwrap().me;
@@ -958,16 +1053,21 @@ impl HearthApp {
             None
         };
         self.settings.quality = self.draft.clone();
+        // A remembered-screen token works only once: hand it over and forget it. The share gives
+        // back a fresh one (saved in upkeep) if the desktop offers one.
+        let restore_token = if self.settings.remember_screen { self.settings.restore_token.take() } else { None };
         self.settings.save();
+        let parent = self.parent_window();
         self.share = Some(media::start_share(
             client.outbox.clone(),
             media::ShareOptions {
                 quality: self.draft.clone(),
-                restore_token: if self.settings.remember_screen { self.settings.restore_token.clone() } else { None },
+                restore_token,
                 remember: self.settings.remember_screen,
                 sound: self.settings.share_sound,
                 preview,
                 web_viewers: client.web_viewers.clone(),
+                parent,
             },
             ctx.clone(),
         ));
@@ -990,7 +1090,6 @@ impl HearthApp {
             c.video.lock().unwrap().remove(&user);
         }
         self.watching.remove(&user);
-        self.stream_tex.remove(&user);
         if self.focus_stream == Some(user) {
             self.focus_stream = None;
             self.theater = false;
@@ -1063,9 +1162,30 @@ impl HearthApp {
 }
 
 impl eframe::App for HearthApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        {
+            use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+            self.window_handles = match (frame.window_handle(), frame.display_handle()) {
+                (Ok(w), Ok(d)) => Some((w.as_raw(), d.as_raw())),
+                _ => None,
+            };
+        }
         self.screenshot_upkeep(&ctx);
+        // The window's close button hides Hearth in the tray (calls and streams carry on);
+        // "Quit Hearth" in the tray menu really quits.
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.settings.close_to_tray
+            && crate::tray::available()
+            && !crate::tray::quitting()
+            && self.screenshot.is_none()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !crate::tray::hidden() {
+                std::thread::spawn(crate::tray::hide_window);
+                self.toast("Hearth is still running in the tray. Use \"Quit Hearth\" there to close it.");
+            }
+        }
         self.upkeep(&ctx);
 
         let status = self.client.as_ref().map(|c| c.status());

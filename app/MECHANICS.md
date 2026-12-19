@@ -64,18 +64,24 @@ So every chat/stream value below was looked for in the code, not found, and is m
 ## Screen sharing
 | Rule | Value | Source |
 |---|---|---|
-| Resolutions | 480p, 720p, 1080p, 1440p, Source | estimated (common stream tiers) |
-| Frame rates | 15, 30, 60 fps | estimated |
-| Bitrate range | 1000–30000 kbps | estimated |
-| Presets | Light 720p30 2.5 Mbps · Smooth 720p60 4.5 · Balanced 1080p60 8 · Crisp 1440p60 14 · Source 60fps 20 | estimated |
+| Resolutions | 480p, 720p, 1080p, 1440p, 2160p (4K), Source | estimated (common stream tiers) |
+| Frame rates | 15, 30, 60, 120, 144, 240 fps (at most the monitor's refresh rate) | estimated |
+| Bitrate range | 1000–100000 kbps | estimated |
+| Presets | Light 720p30 2.5 Mbps · Smooth 720p60 4.5 · Balanced 1080p60 8 · Crisp 1440p60 14 · Source 60fps 20 · Esports 1080p240 35 · 4K 2160p60 45 | estimated |
 | Output size | never upscales; keeps the screen's shape; even width/height | rule |
 | Key frame interval | every 2 s (fps × 2 frames) | estimated |
 | Still screen refresh | at least every 250 ms | estimated |
-| Encoder order (auto) | NVIDIA NVENC → VA-API (AMD/Intel) → x264 (processor) | measured here |
+| Encoder order (auto) | Full size: NVENC fed straight to the card (CUDA) → NVENC with GL shrinking → NVENC with processor shrinking → VA-API (AMD/Intel) → x264. Smaller than the screen: the CUDA path is skipped (it can't shrink) | measured here |
+| NVENC settings | CBR, preset p1 at ≥ 250 Mpixel/s (1080p240, 4K60), p3 at ≥ 100, else p4; tune ultra-low-latency; rate buffer ¼ s; no B-frames | measured here (RTX 3080: p1 4K 142 fps, 1440→1080 448 fps; p4 79 / 280) |
+| Colour | Every encoder is told BT.709 limited range; viewers convert with the same | rule |
+| Screen picture memory | Ordinary memory from PipeWire for every path (the processor can't read KDE's tiled graphics memory: "videoconvert: code not implemented") | measured here |
+| OpenGL check | The GL path must turn SMPTE bars into a real picture (brightness > 40), not just run; GStreamer's EGL gives black on NVIDIA driver 620, so GLX is used when it works | measured here |
 | Rate control | constant bitrate, no B-frames, zero-latency | estimated |
-| Sender backlog limit | 4 MB, then skip to next key frame | estimated |
-| Host per-viewer backlog | 6 MB, then skip that viewer to next key frame | estimated |
-| New-viewer start | host keeps the current group of pictures (≤ 12 MB) and sends it at once | estimated |
+| Sender backlog limit | about 1 s of video, at least 4 MB, then skip to next key frame | estimated |
+| Host per-viewer backlog | 16 MB, then skip that viewer to next key frame | estimated |
+| New-viewer start | host keeps the current group of pictures (≤ 32 MB) and sends it at once | estimated |
+| Watching | Decoded to NV12 (no colour conversion on the processor), drawn by a GPU shader: 12 MB per 4K picture instead of 33 MB | measured here: 1080p240 shown at 240/s, 4K60 at 60/s |
+| Screen picker | Opened on top of Hearth's window (Wayland parent handle); a remembered screen is tried for 6 s, then the picker is shown; remembered tokens are used once | rule (portal tokens work once) |
 | Video only goes to | people who pressed Watch | rule |
 
 Encoder speed measured on this computer (2560×1440 → 1080p, 600 test frames):
@@ -105,6 +111,16 @@ NVENC 181 fps (~2 s CPU), VA-API 54 fps (~1.2 s CPU, lightest on the processor),
 | Web app | Same port; HTTP page + WebSocket; streams as 720p JPEG at 12/s (quality 70); voice as 16 kHz PCM |
 | Hosting | Several servers, each with its own folder and port; started outside the sandbox; stopped by a shutdown message |
 | Screen picker | Remembering the chosen screen is off by default; the next encoder is tried if one fails within 3 s |
+
+## Window and network
+| Rule | Value | Source |
+|---|---|---|
+| System tray | Flame icon (StatusNotifierItem); click shows or hides; menu Show / Hide to tray / Quit | person's request |
+| Close button | Hides to the tray (on KDE Wayland via KWin: minimized and off the taskbar; X11 hidden; other Wayland minimized); setting "Closing the window keeps Hearth running in the system tray", on by default | person's request |
+| One copy | Opening Hearth again brings the running window forward (local socket `$XDG_RUNTIME_DIR/hearth-window.sock`) | rule |
+| Offline check | A TCP connection to 1.1.1.1, 8.8.8.8 or 9.9.9.9 port 443 within 2 s (nothing sent); every 15 s, every 4 s while offline | estimated |
+| Offline screen | Red warning sign and "You're offline"; the rest of the home screen greyed out until back online or "Use Hearth offline anyway" | person's request |
+| File picker | Opened on top of Hearth's window; failures shown instead of ignored; a new press always opens a new picker | rule |
 
 ## Wire format
 `[u32 length][u8 kind][body]`; kind 0 JSON, 1 video, 2 voice, 3 file data. Three priority lanes

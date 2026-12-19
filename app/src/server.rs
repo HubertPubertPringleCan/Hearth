@@ -20,12 +20,14 @@ const HISTORY_KEEP: usize = 500;
 const HISTORY_ON_JOIN: usize = 150;
 /// Longest chat message, in characters.
 const MAX_TEXT: usize = 4000;
-/// A viewer whose video backlog grows past this skips ahead to the next key frame.
-const VIDEO_BACKLOG_LIMIT: usize = 6 * 1024 * 1024;
+/// A viewer whose video backlog grows past this skips ahead to the next key frame. Sized for
+/// about 3 seconds of a 45 Mbps (4K60 or 1080p240) stream.
+const VIDEO_BACKLOG_LIMIT: usize = 16 * 1024 * 1024;
 /// Web viewers get still pictures; past this backlog pictures are skipped.
 const JPEG_BACKLOG_LIMIT: usize = 2 * 1024 * 1024;
-/// Largest group of pictures kept so a new viewer starts instantly.
-const GOP_CACHE_LIMIT: usize = 12 * 1024 * 1024;
+/// Largest group of pictures kept so a new viewer starts instantly: a 2-second group at the
+/// highest bitrate (100 Mbps) is 25 MB.
+const GOP_CACHE_LIMIT: usize = 32 * 1024 * 1024;
 /// Voice backlog past which a listener's voice packets are dropped.
 const VOICE_BACKLOG_LIMIT: usize = 1024 * 1024;
 /// File data queued per download before the reader waits.

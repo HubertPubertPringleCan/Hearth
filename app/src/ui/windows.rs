@@ -200,10 +200,17 @@ impl HearthApp {
                             "Your desktop will ask which screen or window to share."
                         };
                         ui.label(RichText::new(note).size(11.5).color(C_MUTED));
-                        if remembered && ui.button("Pick a different screen").on_hover_text("Forget the remembered screen so the picker appears").clicked() {
+                        if remembered
+                            && ui
+                                .add_enabled(can, egui::Button::new("Go Live on a different screen…"))
+                                .on_hover_text("Forget the remembered screen and open the picker now")
+                                .clicked()
+                        {
                             self.settings.restore_token = None;
                             self.settings.save();
-                            crate::settings::log_line("screen share: remembered screen forgotten; the picker will appear next time");
+                            crate::settings::log_line("screen share: remembered screen forgotten; showing the picker");
+                            self.start_share(ctx);
+                            self.show_golive = false;
                         }
                     }
                 });
@@ -269,11 +276,11 @@ impl HearthApp {
             let p = self.profile_draft.clone();
             self.avatar(ui, &p, 72.0, 0.0);
             ui.vertical(|ui| {
-                if ui.button("Choose picture…").clicked() && self.picking_avatar.is_none() {
+                if ui.button("Choose picture…").clicked() {
                     let (tx, rx) = std::sync::mpsc::channel();
-                    let c2 = ui.ctx().clone();
+                    let (c2, parent) = (ui.ctx().clone(), self.parent_window());
                     std::thread::spawn(move || {
-                        let _ = tx.send(pick_files());
+                        let _ = tx.send(pick_files("Choose a profile picture", parent, true));
                         c2.request_repaint();
                     });
                     self.picking_avatar = Some(rx);
@@ -484,6 +491,24 @@ impl HearthApp {
             media::play_chime();
             desktop_notify("Hearth".into(), "This is what a new message looks like.".into());
         }
+        ui.add_space(12.0);
+        section_label(ui, "WINDOW");
+        let tray = crate::tray::available();
+        if ui
+            .add_enabled(tray, egui::Checkbox::new(&mut self.settings.close_to_tray, "Closing the window keeps Hearth running in the system tray"))
+            .changed()
+        {
+            self.settings.save();
+        }
+        ui.label(
+            RichText::new(if tray {
+                "Calls, streams and file transfers carry on while hidden. Click the flame in the tray to bring Hearth back, or choose Quit Hearth there."
+            } else {
+                "This desktop has no system tray, so closing the window quits Hearth."
+            })
+            .size(11.5)
+            .color(C_MUTED),
+        );
     }
 
     fn tab_streaming(&mut self, ui: &mut Ui) {
@@ -522,9 +547,9 @@ impl HearthApp {
         ui.horizontal(|ui| {
             if ui.add_enabled(!running, egui::Button::new("🖥 Test screen sharing")).clicked() {
                 let cell = Arc::new(std::sync::Mutex::new(None));
-                let (c2, ctx2) = (cell.clone(), ui.ctx().clone());
+                let (c2, ctx2, parent) = (cell.clone(), ui.ctx().clone(), self.parent_window());
                 std::thread::spawn(move || {
-                    *c2.lock().unwrap() = Some(media::test_screen_capture());
+                    *c2.lock().unwrap() = Some(media::test_screen_capture(parent));
                     ctx2.request_repaint();
                 });
                 self.screen_test = Some(cell);

@@ -5,16 +5,18 @@ edition = "2021"
 description = "Hearth: a lightweight self-hosted chat, voice and screen-sharing app"
 
 [dependencies]
-ashpd = { version = "0.14.3", default-features = false, features = ["screencast", "file_chooser", "notification", "tokio"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["screencast", "file_chooser", "notification", "tokio", "wayland", "raw_handle"] }
 base64 = "0.23.1"
 dirs = "7.0.0"
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "clipboard"] }
 egui = { version = "0.38.0", features = ["monochrome_emoji_fonts"] }
 igd-next = { version = "0.18.0", default-features = false, features = ["io_sync"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+ksni = { version = "0.3", default-features = false, features = ["blocking", "tokio"] }
 libc = "0.2.191"
 libloading = "0.9.1"
 qrcode = { version = "0.15.0", default-features = false }
+raw-window-handle = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha1_smol = "1.0.1"

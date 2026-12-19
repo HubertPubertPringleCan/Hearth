@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 pub const KEYFRAME_SECONDS: u32 = 2;
 /// Minimum picture refresh on a still screen, in milliseconds.
 pub const STILL_REFRESH_MS: u32 = 250;
-/// A sender whose own upload backlog passes this skips to the next key frame.
+/// A sender whose own upload backlog passes this skips to the next key frame (at least; high
+/// bitrates get about one second's worth, see `send_backlog_limit`).
 const SEND_BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
 /// Still pictures per second for web viewers.
 pub const JPEG_FPS: u32 = 12;
@@ -31,13 +32,16 @@ pub const JPEG_QUALITY: u32 = 70;
 const EARLY_EXIT: Duration = Duration::from_secs(3);
 /// How long the desktop's screen picker may stay open.
 const PICKER_TIMEOUT: Duration = Duration::from_secs(180);
+/// A remembered screen comes back without any window, in well under a second. If the desktop
+/// hasn't answered by then the token is stale (they only work once), so show the picker.
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(6);
 
-pub const RESOLUTIONS: [(u32, &str); 5] =
-    [(480, "480p"), (720, "720p"), (1080, "1080p"), (1440, "1440p"), (0, "Source (full)")];
+pub const RESOLUTIONS: [(u32, &str); 6] =
+    [(480, "480p"), (720, "720p"), (1080, "1080p"), (1440, "1440p"), (2160, "2160p (4K)"), (0, "Source (full)")];
 /// Picture rates to choose from. A screen can't give more pictures than its refresh rate.
 pub const FRAME_RATES: [u32; 6] = [15, 30, 60, 120, 144, 240];
 pub const BITRATE_MIN: u32 = 1000;
-pub const BITRATE_MAX: u32 = 30000;
+pub const BITRATE_MAX: u32 = 100000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Quality {
@@ -68,13 +72,22 @@ impl Preset {
     }
 }
 
-pub const PRESETS: [(&str, Preset); 5] = [
+pub const PRESETS: [(&str, Preset); 7] = [
     ("Light", Preset { height: 720, fps: 30, kbps: 2500 }),
     ("Smooth", Preset { height: 720, fps: 60, kbps: 4500 }),
     ("Balanced", Preset { height: 1080, fps: 60, kbps: 8000 }),
     ("Crisp", Preset { height: 1440, fps: 60, kbps: 14000 }),
     ("Source", Preset { height: 0, fps: 60, kbps: 20000 }),
+    // High refresh: needs a 240 Hz monitor (a screen gives at most one picture per refresh).
+    ("Esports", Preset { height: 1080, fps: 240, kbps: 35000 }),
+    ("4K", Preset { height: 2160, fps: 60, kbps: 45000 }),
 ];
+
+/// Upload backlog a sender tolerates before skipping to the next key frame: about one second
+/// of video, and never less than 4 MB.
+fn send_backlog_limit(kbps: u32) -> usize {
+    SEND_BACKLOG_LIMIT.max(kbps as usize * 125)
+}
 
 /// Size of the shared picture for a screen of `src` pixels at the chosen height.
 /// Never scales up; keeps the screen's shape; sizes are even (the encoders need that).
@@ -190,7 +203,17 @@ fn spawn_pipeline_ex(
 ) -> std::io::Result<Child> {
     let mut argv = gst_tool("gst-launch-1.0", fd3.is_some(), on_host)
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "GStreamer is not installed"))?;
+    // Pipelines with OpenGL steps run on whichever GL platform gives real pictures here.
+    let env: Vec<(String, String)> = if pipeline.contains("glupload") { gl_env_for_pipelines() } else { Vec::new() };
+    if argv[0] == "flatpak-spawn" {
+        for (k, v) in &env {
+            argv.insert(1, format!("--env={k}={v}"));
+        }
+    }
     let mut cmd = Command::new(argv.remove(0));
+    if !cmd.get_program().to_string_lossy().contains("flatpak-spawn") {
+        cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    }
     cmd.args(argv).arg("-q").args(pipeline.split_whitespace());
     cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() });
     cmd.stdout(if stdout { Stdio::piped() } else { Stdio::null() });
@@ -246,6 +269,9 @@ fn element_works(test_pipeline: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EncoderKind {
+    /// NVIDIA encoder fed straight from the screen picture: copied once to the card, colours
+    /// converted by the encoder itself. Cheapest, but can't shrink the picture.
+    NvencCuda,
     /// NVIDIA encoder, with shrinking and colour work done on the graphics card (OpenGL).
     NvencGl,
     Nvenc,
@@ -254,8 +280,14 @@ pub enum EncoderKind {
 }
 
 impl EncoderKind {
+    /// Can make a smaller picture than the screen's.
+    pub fn can_shrink(&self) -> bool {
+        !matches!(self, EncoderKind::NvencCuda)
+    }
+
     pub fn id(&self) -> &'static str {
         match self {
+            EncoderKind::NvencCuda => "nvenc-cuda",
             EncoderKind::NvencGl => "nvenc-gl",
             EncoderKind::Nvenc => "nvenc",
             EncoderKind::Vaapi => "vaapi",
@@ -264,7 +296,8 @@ impl EncoderKind {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            EncoderKind::NvencGl => "NVIDIA graphics card, all on the card (fastest, lightest)",
+            EncoderKind::NvencCuda => "NVIDIA graphics card, straight to the card (full size only, lightest)",
+            EncoderKind::NvencGl => "NVIDIA graphics card, shrinking on the card (fast, light)",
             EncoderKind::Nvenc => "NVIDIA graphics card, shrinking on the processor",
             EncoderKind::Vaapi => "Built-in AMD/Intel graphics (lightest on the processor)",
             EncoderKind::X264 => "Processor only (works everywhere, heavier)",
@@ -272,6 +305,7 @@ impl EncoderKind {
     }
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
+            "nvenc-cuda" => Some(EncoderKind::NvencCuda),
             "nvenc-gl" => Some(EncoderKind::NvencGl),
             "nvenc" => Some(EncoderKind::Nvenc),
             "vaapi" => Some(EncoderKind::Vaapi),
@@ -302,6 +336,74 @@ pub fn capabilities() -> Option<Capabilities> {
     cell.lock().unwrap().clone()
 }
 
+/// Average brightness (0-255) of the last picture a test pipeline produced, after encoding it
+/// with `enc` and decoding it again. A working encoder fed SMPTE colour bars gives about 120; a
+/// broken one gives a black picture (16 or less). None if the pipeline failed.
+fn encoded_picture_brightness(src: &str, enc: &str, env: &[(String, String)]) -> Option<u32> {
+    const W: usize = 64;
+    const H: usize = 36;
+    let pipe = format!(
+        "{src} ! {enc} ! h264parse ! avdec_h264 ! videoconvert ! videoscale \
+         ! video/x-raw,format=GRAY8,width={W},height={H} ! fdsink fd=1 sync=false"
+    );
+    let mut argv = gst_tool("gst-launch-1.0", false, false)?;
+    let mut cmd = Command::new(argv.remove(0));
+    cmd.args(argv).arg("-q").args(pipe.split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let mut child = cmd.spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut all = Vec::new();
+        let _ = out.read_to_end(&mut all);
+        all
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_millis(30)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    let all = reader.join().ok()?;
+    let frame = all.len() / (W * H);
+    if frame == 0 {
+        return None;
+    }
+    let last = &all[(frame - 1) * W * H..frame * W * H];
+    Some((last.iter().map(|&b| b as u32).sum::<u32>() / (W * H) as u32) as u32)
+}
+
+/// Environment for pipelines with OpenGL steps: none when GStreamer's default GL works, the GLX
+/// platform when only that works (NVIDIA's EGL gives black pictures with driver 620), or None
+/// when no GL setup gives real pictures.
+static GL_ENV: OnceLock<Option<Vec<(String, String)>>> = OnceLock::new();
+
+fn gl_env_for_pipelines() -> Vec<(String, String)> {
+    GL_ENV.get().cloned().flatten().unwrap_or_default()
+}
+
+fn find_gl_env() -> Option<Vec<(String, String)>> {
+    let src = "videotestsrc num-buffers=12 pattern=smpte ! video/x-raw,width=320,height=240,framerate=30/1";
+    let enc = encoder_part(&EncoderKind::NvencGl, 160, 120, &Quality::default());
+    let mut candidates: Vec<Vec<(String, String)>> = vec![Vec::new()];
+    if std::env::var_os("DISPLAY").is_some() {
+        candidates.push(vec![("GST_GL_PLATFORM".into(), "glx".into()), ("GST_GL_WINDOW".into(), "x11".into())]);
+    }
+    for env in candidates {
+        match encoded_picture_brightness(src, &enc, &env) {
+            Some(b) if b > 40 => return Some(env),
+            Some(b) => crate::settings::log_line(&format!("OpenGL with {env:?} gives black pictures (brightness {b}); trying another way")),
+            None => {}
+        }
+    }
+    None
+}
+
 fn probe_capabilities() -> Capabilities {
     let mut caps = Capabilities { gstreamer: gstreamer_available(), ..Default::default() };
     if !caps.gstreamer {
@@ -309,12 +411,23 @@ fn probe_capabilities() -> Capabilities {
     }
     // Every check runs at the same time so the answer is ready in about a second.
     let src = "videotestsrc num-buffers=3 ! video/x-raw,width=320,height=240,framerate=30/1";
+    // The OpenGL path must give a real picture, not just run (on some drivers it runs and
+    // gives black).
+    let gl_check = std::thread::spawn(|| {
+        let env = find_gl_env();
+        let _ = GL_ENV.set(env.clone());
+        env.is_some()
+    });
     let enc_tests = [
         (
-            EncoderKind::NvencGl,
-            format!("{src} ! glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width=160,height=120 ! nvh264enc ! video/x-h264,profile=high ! fakesink"),
+            EncoderKind::NvencCuda,
+            format!("{src},format=BGRx ! {} ! video/x-h264,profile=high ! fakesink", encoder_part(&EncoderKind::NvencCuda, 320, 240, &Quality::default())),
         ),
-        (EncoderKind::Nvenc, format!("{src} ! videoconvert ! video/x-raw,format=BGRx ! nvh264enc ! video/x-h264,profile=high ! fakesink")),
+        (
+            EncoderKind::NvencGl,
+            format!("{src} ! {} ! video/x-h264,profile=high ! fakesink", encoder_part(&EncoderKind::NvencGl, 160, 120, &Quality::default())),
+        ),
+        (EncoderKind::Nvenc, format!("{src} ! {} ! video/x-h264,profile=high ! fakesink", encoder_part(&EncoderKind::Nvenc, 160, 120, &Quality::default()))),
         (
             EncoderKind::Vaapi,
             format!("{src} ! videoconvert ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc ! video/x-h264,profile=high ! fakesink"),
@@ -329,6 +442,7 @@ fn probe_capabilities() -> Capabilities {
     ];
     let enc_handles: Vec<_> = enc_tests
         .into_iter()
+        .filter(|(kind, _)| *kind != EncoderKind::NvencGl)
         .map(|(kind, pipe)| std::thread::spawn(move || (kind, element_works(&pipe))))
         .collect();
     let dec_handles: Vec<_> = ["nvh264dec", "vah264dec", "avdec_h264"]
@@ -344,10 +458,15 @@ fn probe_capabilities() -> Capabilities {
             })
         })
         .collect();
+    let gl_ok = gl_check.join().unwrap_or(false);
     for h in enc_handles {
         if let Ok((kind, true)) = h.join() {
             caps.encoders.push(kind);
         }
+    }
+    if gl_ok {
+        let at = caps.encoders.iter().position(|k| *k == EncoderKind::NvencCuda).map_or(0, |i| i + 1);
+        caps.encoders.insert(at, EncoderKind::NvencGl);
     }
     for h in dec_handles {
         if let Ok((dec, true)) = h.join() {
@@ -363,30 +482,63 @@ fn threads() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 16)
 }
 
+/// NVENC speed preset for this much work. Measured on an RTX 3080 (worst-case noise): p1
+/// encodes 4K at 142 fps and 1080p at 448 fps, p4 only 79 and 280, so busy streams
+/// (1080p240, 4K60) get p1 and lighter ones trade spare speed for quality.
+fn nvenc_preset(w: u32, h: u32, fps: u32) -> &'static str {
+    let pixels_per_second = w as u64 * h as u64 * fps.max(1) as u64;
+    if pixels_per_second >= 250_000_000 {
+        "p1"
+    } else if pixels_per_second >= 100_000_000 {
+        "p3"
+    } else {
+        "p4"
+    }
+}
+
+/// NVENC settings shared by both NVIDIA paths: constant bitrate, no B-frames, lowest delay, and
+/// a quarter second of rate buffer so key frames stay sharp without bursts.
+fn nvenc_props(w: u32, h: u32, q: &Quality) -> String {
+    let gop = q.fps.max(1) * KEYFRAME_SECONDS;
+    let kbps = q.kbps.clamp(BITRATE_MIN, BITRATE_MAX);
+    format!(
+        "nvh264enc preset={preset} tune=ultra-low-latency rc-mode=cbr bitrate={kbps} vbv-buffer-size={vbv} \
+         gop-size={gop} bframes=0 zerolatency=true",
+        preset = nvenc_preset(w, h, q.fps),
+        vbv = (kbps / 4).max(500),
+    )
+}
+
 fn encoder_part(kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
     #[allow(non_snake_case)]
     let THREADS = threads();
     let gop = q.fps.max(1) * KEYFRAME_SECONDS;
     let kbps = q.kbps.clamp(BITRATE_MIN, BITRATE_MAX);
     match kind {
-        // The screen picture goes straight to the graphics card (no copy when the desktop hands
-        // it over in graphics memory), is shrunk there, and is encoded there.
+        // One copy to the card; NVENC turns the screen's RGB into its own colour format in
+        // hardware, so the processor does nothing but that copy.
+        EncoderKind::NvencCuda => format!("cudaupload ! {nv}", nv = nvenc_props(w, h, q)),
+        // The screen picture is uploaded to the graphics card, shrunk and turned into NV12 there,
+        // and encoded there. The first conversion also gives a plain 2D texture to work on.
         EncoderKind::NvencGl => format!(
-            "glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width={w},height={h} \
-             ! nvh264enc bitrate={kbps} rc-mode=cbr gop-size={gop} bframes=0 zerolatency=true"
+            "glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D \
+             ! glcolorscale ! video/x-raw(memory:GLMemory),width={w},height={h},pixel-aspect-ratio=1/1 \
+             ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12,colorimetry=bt709 ! {nv}",
+            nv = nvenc_props(w, h, q)
         ),
         // Measured at 4K: one combined step on every processor core is faster than two.
         EncoderKind::Nvenc => format!(
-            "videoconvertscale n-threads={THREADS} ! video/x-raw,format=BGRx,width={w},height={h},pixel-aspect-ratio=1/1 \
-             ! nvh264enc bitrate={kbps} rc-mode=cbr gop-size={gop} bframes=0 zerolatency=true"
+            "videoconvertscale n-threads={THREADS} ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1,colorimetry=bt709 \
+             ! {nv}",
+            nv = nvenc_props(w, h, q)
         ),
         // Scaling and colour conversion happen on the graphics chip.
         EncoderKind::Vaapi => format!(
-            "videoconvert n-threads=4 ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={w},height={h} \
+            "videoconvert n-threads=4 ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={w},height={h},colorimetry=bt709 \
              ! vah264enc bitrate={kbps} rate-control=cbr key-int-max={gop} b-frames=0 target-usage=6"
         ),
         EncoderKind::X264 => format!(
-            "videoconvertscale n-threads={THREADS} ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1 \
+            "videoconvertscale n-threads={THREADS} ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1,colorimetry=bt709 \
              ! x264enc bitrate={kbps} speed-preset=veryfast tune=zerolatency key-int-max={gop} bframes=0 threads=0"
         ),
     }
@@ -400,20 +552,33 @@ fn pw_target(node: u32, serial: Option<u64>) -> String {
     }
 }
 
+/// What the screen picture must look like as it leaves PipeWire. The graphics-card path takes the
+/// desktop's own graphics memory (DMA-BUF, no copy). Every path that touches the picture on the
+/// processor must ask for ordinary memory: a desktop like KDE otherwise hands over tiled
+/// graphics memory that the processor can't read ("videoconvert: code not implemented").
+fn capture_caps(kind: &EncoderKind) -> &'static str {
+    // Measured on an RTX 3080 with driver 620: GStreamer's OpenGL on EGL (the only way to take
+    // DMA-BUF) gives black pictures, so every path takes ordinary memory for now. The desktop
+    // copies each picture out of graphics memory once; nothing else on the processor touches it
+    // on the NVIDIA paths.
+    let _ = kind;
+    "! video/x-raw"
+}
+
 fn sender_pipeline(target: &str, kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
     format!(
-        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time={STILL_REFRESH_MS} \
+        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time={STILL_REFRESH_MS} {mem} \
          ! videorate max-rate={fps} ! queue max-size-buffers=2 leaky=downstream \
          ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 \
          ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
         fps = q.fps.max(1),
+        mem = capture_caps(kind),
         enc = encoder_part(kind, w, h, q),
     )
 }
 
 /// A moving test picture, encoded like a real screen share (used by the test person).
-pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality) -> std::io::Result<Child> {
-    let (w, h) = (1280, 720);
+pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality, (w, h): (u32, u32)) -> std::io::Result<Child> {
     let pipe = format!(
         "videotestsrc is-live=true pattern=smpte ! video/x-raw,width={w},height={h},framerate={fps}/1 ! timeoverlay halignment=center valignment=center \
          ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
@@ -427,20 +592,22 @@ pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality) -> std::io::Result<Ch
 fn jpeg_pipeline(target: &str, src: (u32, u32)) -> String {
     let (w, h) = output_size(src, 720);
     format!(
-        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time=500 ! videorate max-rate={JPEG_FPS} \
+        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time=500 ! video/x-raw ! videorate max-rate={JPEG_FPS} \
          ! queue max-size-buffers=1 leaky=downstream ! videoconvert n-threads=2 ! videoscale n-threads=2 \
          ! video/x-raw,width={w},height={h},pixel-aspect-ratio=1/1 ! jpegenc quality={JPEG_QUALITY} ! fdsink fd=1 sync=false"
     )
 }
 
-/// Encoders to try, best first, starting with the chosen one.
-fn encoder_order(q: &Quality, caps: &Capabilities) -> Vec<EncoderKind> {
+/// Encoders to try, best first, starting with the chosen one. Encoders that can't shrink the
+/// picture are left out when the stream is smaller than the screen.
+fn encoder_order(q: &Quality, caps: &Capabilities, shrinking: bool) -> Vec<EncoderKind> {
+    let usable = |k: &EncoderKind| caps.encoders.contains(k) && (!shrinking || k.can_shrink());
     let mut order = Vec::new();
-    if let Some(k) = EncoderKind::from_id(&q.encoder).filter(|k| caps.encoders.contains(k)) {
+    if let Some(k) = EncoderKind::from_id(&q.encoder).filter(|k| usable(k)) {
         order.push(k);
     }
     for k in &caps.encoders {
-        if !order.contains(k) {
+        if usable(k) && !order.contains(k) {
             order.push(k.clone());
         }
     }
@@ -448,12 +615,7 @@ fn encoder_order(q: &Quality, caps: &Capabilities) -> Vec<EncoderKind> {
 }
 
 pub fn pick_encoder(q: &Quality, caps: &Capabilities) -> Option<EncoderKind> {
-    if let Some(k) = EncoderKind::from_id(&q.encoder) {
-        if caps.encoders.contains(&k) {
-            return Some(k);
-        }
-    }
-    caps.encoders.first().cloned()
+    encoder_order(q, caps, false).into_iter().next()
 }
 
 // ---------------------------------------------------------------- H.264 chunking
@@ -577,6 +739,9 @@ pub struct ShareOptions {
     pub preview: Option<PreviewSink>,
     /// How many web viewers watch (set by the connection when the host says).
     pub web_viewers: Arc<std::sync::atomic::AtomicU32>,
+    /// Hearth's window, so the desktop opens its screen picker on top of it (without this, KDE
+    /// can open the picker behind the window and it looks like nothing happened).
+    pub parent: Option<ashpd::WindowIdentifier>,
 }
 
 pub fn start_share(outbox: Arc<Outbox>, opts: ShareOptions, ctx: egui::Context) -> ShareHandle {
@@ -620,7 +785,31 @@ struct Picked {
     token: Option<String>,
 }
 
-async fn pick_screen(restore_token: Option<&str>, remember: bool) -> Result<Picked, String> {
+/// Ask the desktop which screen or window to share. With a remembered choice (`restore_token`)
+/// the desktop answers at once without a window; a token it no longer accepts (they work only
+/// once) can make it never answer, so that try gives up after `RESTORE_TIMEOUT`, closes its
+/// session (which also cancels the stuck request) and the picker is shown in a fresh one.
+async fn pick_screen(
+    restore_token: Option<&str>,
+    remember: bool,
+    parent: Option<&ashpd::WindowIdentifier>,
+) -> Result<Picked, String> {
+    if let Some(token) = restore_token {
+        match pick_screen_once(Some(token), remember, parent, RESTORE_TIMEOUT).await {
+            Ok(p) => return Ok(p),
+            Err(e) if e.contains("cancelled") => return Err(e),
+            Err(e) => crate::settings::log_line(&format!("screen share: remembered screen didn't work ({e}); showing the picker")),
+        }
+    }
+    pick_screen_once(None, remember, parent, PICKER_TIMEOUT).await
+}
+
+async fn pick_screen_once(
+    restore_token: Option<&str>,
+    remember: bool,
+    parent: Option<&ashpd::WindowIdentifier>,
+    timeout: Duration,
+) -> Result<Picked, String> {
     use ashpd::desktop::screencast::*;
     use ashpd::desktop::PersistMode;
     let proxy = Screencast::new().await.map_err(|e| format!("Screen sharing isn't available on this desktop: {e}"))?;
@@ -635,19 +824,39 @@ async fn pick_screen(restore_token: Option<&str>, remember: bool) -> Result<Pick
             opts = opts.set_restore_token(t);
         }
     }
-    proxy
-        .select_sources(&session, opts)
-        .await
-        .map_err(|e| format!("Couldn't open the screen picker: {e}"))?
-        .response()
-        .map_err(|e| format!("The screen picker refused: {e}"))?;
-    let streams = proxy
-        .start(&session, None, Default::default())
-        .await
-        .map_err(|e| format!("Couldn't open the screen picker: {e}"))?
-        .response()
-        .map_err(|_| "Screen sharing was cancelled.".to_string())?;
-    let stream = streams.streams().first().ok_or("No screen was chosen.")?;
+    let asked = async {
+        proxy
+            .select_sources(&session, opts)
+            .await
+            .map_err(|e| format!("Couldn't open the screen picker: {e}"))?
+            .response()
+            .map_err(|e| format!("The screen picker refused: {e}"))?;
+        proxy
+            .start(&session, parent, Default::default())
+            .await
+            .map_err(|e| format!("Couldn't open the screen picker: {e}"))?
+            .response()
+            .map_err(|_| "Screen sharing was cancelled.".to_string())
+    };
+    let streams = match tokio::time::timeout(timeout, asked).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
+            let _ = session.close().await;
+            return Err(e);
+        }
+        Err(_) => {
+            let _ = session.close().await;
+            return Err(if restore_token.is_some() {
+                "the desktop didn't answer".to_string()
+            } else {
+                "No screen was picked in time. Press Share screen to try again.".to_string()
+            });
+        }
+    };
+    let Some(stream) = streams.streams().first() else {
+        let _ = session.close().await;
+        return Err("No screen was chosen.".into());
+    };
     let node = stream.pipe_wire_node_id();
     let serial = stream.pipewire_serial();
     let source = stream.size().map(|(w, h)| (w.max(2) as u32, h.max(2) as u32)).unwrap_or((1920, 1080));
@@ -679,25 +888,10 @@ fn share_thread(
 
     // Ask the desktop which screen or window to share (it shows its own picker). A remembered
     // choice that no longer works is dropped and the picker is shown instead.
-    let pick = |token: Option<&str>| {
-        rt.block_on(async {
-            match tokio::time::timeout(PICKER_TIMEOUT, pick_screen(token, opts.remember)).await {
-                Ok(r) => r,
-                Err(_) => Err("No screen was picked in time. Press Share screen to try again.".to_string()),
-            }
-        })
-    };
     let started_pick = Instant::now();
-    let (picked, reused) = match pick(opts.restore_token.as_deref()) {
-        Ok(p) => (p, opts.restore_token.is_some()),
-        Err(e) if opts.restore_token.is_some() && !e.contains("cancelled") => {
-            crate::settings::log_line(&format!("screen share: remembered screen no longer works ({e}); showing the picker"));
-            (pick(None)?, false)
-        }
-        Err(e) => return Err(e),
-    };
+    let picked = rt.block_on(pick_screen(opts.restore_token.as_deref(), opts.remember, opts.parent.as_ref()))?;
     // A remembered choice comes back without any window at all, in well under a second.
-    let reused = reused && started_pick.elapsed() < Duration::from_secs(2);
+    let reused = opts.restore_token.is_some() && started_pick.elapsed() < Duration::from_secs(2);
     crate::settings::log_line(&format!(
         "screen share: {} ({}x{} screen, picker {})",
         if reused { "reused the remembered screen" } else { "screen picked" },
@@ -731,7 +925,8 @@ fn share_thread(
     let mut skip_encoders: Vec<EncoderKind> = Vec::new();
     let mut jpeg: Option<(Child, std::thread::JoinHandle<()>)> = None;
     loop {
-        let order: Vec<EncoderKind> = encoder_order(&quality, &caps).into_iter().filter(|k| !skip_encoders.contains(k)).collect();
+        let shrinking = output_size(picked.source, quality.height) != output_size(picked.source, 0);
+        let order: Vec<EncoderKind> = encoder_order(&quality, &caps, shrinking).into_iter().filter(|k| !skip_encoders.contains(k)).collect();
         if order.is_empty() && !CAPTURE_ON_HOST.load(Ordering::Relaxed) && std::path::Path::new("/.flatpak-info").exists() && host_gst_works() {
             // Capturing failed inside the sandbox: try again through the host system.
             crate::settings::log_line(&format!("capture failed in the sandbox ({}); trying the host system", last_log_line(&log).unwrap_or_default()));
@@ -787,6 +982,7 @@ fn share_thread(
         let got_data = Arc::new(AtomicBool::new(false));
         let got2 = got_data.clone();
         let (pics2, sent_pics2, skipped2) = (pics.clone(), sent_pics.clone(), skipped.clone());
+        let backlog_limit = send_backlog_limit(quality.kbps);
         let reader = std::thread::spawn(move || {
             let mut chunker = NalChunker::default();
             let mut buf = vec![0u8; 256 * 1024];
@@ -806,7 +1002,7 @@ fn share_thread(
                         skipped2.fetch_add(1, Ordering::Relaxed);
                         return;
                     }
-                    if ob.queued(Lane::Video) > SEND_BACKLOG_LIMIT {
+                    if ob.queued(Lane::Video) > backlog_limit {
                         skipping = true;
                         skipped2.fetch_add(1, Ordering::Relaxed);
                         return;
@@ -944,8 +1140,11 @@ fn jpeg_reader(mut out: impl Read, outbox: Arc<Outbox>) {
 
 // ---------------------------------------------------------------- watching a stream
 
+/// One decoded picture in NV12: the full-size brightness plane (width × height bytes) followed by
+/// the half-size colour plane (width × height / 2 bytes). The window turns it into colours on the
+/// graphics card, so a 4K picture is 12 MB instead of 33 MB and the processor does no colour work.
 pub struct VideoFrame {
-    pub rgba: Vec<u8>,
+    pub nv12: Vec<u8>,
     pub width: u32,
     pub height: u32,
     pub seq: u64,
@@ -956,6 +1155,11 @@ pub struct VideoFrame {
     /// Pictures skipped here because this computer couldn't keep up (since the start).
     pub lost: u64,
     times: VecDeque<Instant>,
+}
+
+/// Bytes in one NV12 picture of an even width and height.
+pub fn nv12_size(w: u32, h: u32) -> usize {
+    (w as usize * h as usize) * 3 / 2
 }
 
 pub struct VideoDecoder {
@@ -980,15 +1184,17 @@ impl VideoDecoder {
         let decs = if caps.decoders.is_empty() { vec!["avdec_h264"] } else { caps.decoders.clone() };
         let decoder = decs[attempt.min(decs.len() - 1)];
         let (w, h) = (width.max(2) & !1, height.max(2) & !1);
+        // The hardware decoders already give NV12 at the stream's size, so the conversion step
+        // passes pictures straight through; it only does work for an odd-sized stream.
         let pipeline = format!(
             "fdsrc fd=0 blocksize=65536 ! h264parse ! {decoder} ! videoconvertscale n-threads={t} \
-             ! video/x-raw,format=RGBA,width={w},height={h},pixel-aspect-ratio=1/1 ! fdsink fd=1 sync=false",
+             ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1 ! fdsink fd=1 sync=false",
             t = threads()
         );
         let mut child = spawn_pipeline(&pipeline, None, true, true).map_err(|e| e.to_string())?;
         let mut stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
-        // Pictures are big (8 MB at 1080p): a wider pipe means far fewer hand-offs.
+        // Pictures are big (3 MB at 1080p, 12 MB at 4K): a wider pipe means far fewer hand-offs.
         unsafe {
             libc::fcntl(stdout.as_raw_fd(), libc::F_SETPIPE_SZ, 1024 * 1024);
             libc::fcntl(stdin.as_raw_fd(), libc::F_SETPIPE_SZ, 1024 * 1024);
@@ -996,7 +1202,7 @@ impl VideoDecoder {
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(240);
         let alive = Arc::new(AtomicBool::new(true));
         let frame = Arc::new(Mutex::new(VideoFrame {
-            rgba: Vec::new(),
+            nv12: Vec::new(),
             width: w,
             height: h,
             seq: 0,
@@ -1026,14 +1232,14 @@ impl VideoDecoder {
             let bytes_in = bytes_in.clone();
             let (pics_in, lost) = (pics_in.clone(), lost.clone());
             std::thread::spawn(move || {
-                let size = (w * h * 4) as usize;
+                let size = nv12_size(w, h);
                 let mut buf = vec![0u8; size];
                 let mut last_bytes = (Instant::now(), 0u64);
                 let mut last_pics = 0u64;
                 let mut last_log = Instant::now();
                 while stdout.read_exact(&mut buf).is_ok() {
                     let mut f = frame.lock().unwrap();
-                    std::mem::swap(&mut f.rgba, &mut buf);
+                    std::mem::swap(&mut f.nv12, &mut buf);
                     if buf.len() != size {
                         buf = vec![0u8; size];
                     }
@@ -1169,17 +1375,12 @@ pub fn spawn_speaker() -> std::io::Result<Child> {
 
 /// The settings page's screen-sharing check: open the picker, then capture a few pictures of
 /// the chosen screen, inside the sandbox and, if that fails, through the host system.
-pub fn test_screen_capture() -> Result<String, String> {
+pub fn test_screen_capture(parent: Option<ashpd::WindowIdentifier>) -> Result<String, String> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    let picked = rt.block_on(async {
-        match tokio::time::timeout(PICKER_TIMEOUT, pick_screen(None, false)).await {
-            Ok(r) => r,
-            Err(_) => Err("The picker stayed open without a choice for 3 minutes.".to_string()),
-        }
-    })?;
+    let picked = rt.block_on(pick_screen(None, false, parent.as_ref()))?;
     let target = pw_target(picked.node, picked.serial);
     let log = crate::settings::config_dir().join("screen-test.log");
-    let pipe = format!("pipewiresrc fd=3 {target} num-buffers=20 ! videoconvert ! fakesink");
+    let pipe = format!("pipewiresrc fd=3 {target} num-buffers=20 ! video/x-raw ! videoconvert ! fakesink");
     let mut errors = Vec::new();
     for on_host in [false, true] {
         if on_host && !host_gst_works() {
@@ -1258,7 +1459,7 @@ pub fn portal_check() {
                                 Ok(fd) => {
                                     let target = pw_target(st.pipe_wire_node_id(), st.pipewire_serial());
                                     let log = std::path::PathBuf::from("/tmp/hearth-portal-check.log");
-                                    let pipe = format!("pipewiresrc fd=3 {target} num-buffers=30 ! videoconvert ! fakesink");
+                                    let pipe = format!("pipewiresrc fd=3 {target} num-buffers=30 ! video/x-raw ! videoconvert ! fakesink");
                                     match spawn_pipeline_logged(&pipe, Some(&fd), false, false, Some(&log)) {
                                         Ok(mut c) => {
                                             let st = c.wait();
@@ -1276,4 +1477,121 @@ pub fn portal_check() {
         }
         let _ = session.close().await;
     });
+}
+
+// ---------------------------------------------------------------- checks from the command line
+
+fn wait_capabilities() -> Capabilities {
+    loop {
+        if let Some(c) = capabilities() {
+            return c;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `hearth --media-check`: which encoders and decoders work on this computer.
+pub fn media_check() {
+    let c = wait_capabilities();
+    println!("GStreamer: {}", if c.gstreamer { "yes" } else { "no" });
+    for e in &c.encoders {
+        println!("encoder: {} ({})", e.id(), e.label());
+    }
+    println!("decoders: {}", if c.decoders.is_empty() { "none".to_string() } else { c.decoders.join(", ") });
+}
+
+/// Processor time (user + system, in clock ticks) a process has used so far.
+fn cpu_ticks(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    Some(f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?)
+}
+
+/// `hearth --stream-bench`: open the screen picker once, then run the real capture and encoding
+/// of the chosen screen through every working encoder at the high-rate settings (1080p240 and
+/// 4K60, or the screen's own size when it's smaller), and report the pictures per second each
+/// one delivered, the bitrate and the processor load. Keep something moving on that screen.
+pub fn stream_bench() {
+    let caps = wait_capabilities();
+    if caps.encoders.is_empty() {
+        println!("no working encoder");
+        return;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    println!("pick the screen to test in the desktop's picker…");
+    let picked = match rt.block_on(pick_screen(None, false, None)) {
+        Ok(p) => p,
+        Err(e) => return println!("picker: {e}"),
+    };
+    let target = pw_target(picked.node, picked.serial);
+    println!("screen: {}x{}", picked.source.0, picked.source.1);
+    let log = crate::settings::config_dir().join("stream-bench.log");
+    let settings = [("1080p240", 1080, 240, 35000), ("4K60", 2160, 60, 45000)];
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+    for kind in &caps.encoders {
+        for (name, height, fps, kbps) in settings {
+            let q = Quality { height, fps, kbps, encoder: kind.id().into() };
+            let (w, h) = output_size(picked.source, height);
+            if !kind.can_shrink() && (w, h) != output_size(picked.source, 0) {
+                println!("{:<10} {name:<9} skipped (this path can't shrink the picture)", kind.id());
+                continue;
+            }
+            let fd = match rt.block_on(picked.portal.proxy.open_pipe_wire_remote(&picked.portal.session, Default::default())) {
+                Ok(fd) => fd,
+                Err(e) => return println!("open screen: {e}"),
+            };
+            let mut child = match spawn_pipeline_logged(&sender_pipeline(&target, kind, w, h, &q), Some(&fd), false, true, Some(&log)) {
+                Ok(c) => c,
+                Err(e) => {
+                    println!("{:<9} {name:<9} could not start: {e}", kind.id());
+                    continue;
+                }
+            };
+            drop(fd);
+            let pid = child.id();
+            let mut out = child.stdout.take().unwrap();
+            let count = Arc::new(AtomicU64::new(0));
+            let bytes = Arc::new(AtomicU64::new(0));
+            let (c2, b2) = (count.clone(), bytes.clone());
+            let reader = std::thread::spawn(move || {
+                let mut chunker = NalChunker::default();
+                let mut buf = vec![0u8; 256 * 1024];
+                while let Ok(n) = out.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    chunker.feed(&buf[..n], &mut |_key, data| {
+                        c2.fetch_add(1, Ordering::Relaxed);
+                        b2.fetch_add(data.len() as u64, Ordering::Relaxed);
+                    });
+                }
+            });
+            // Two seconds to settle, then six measured.
+            std::thread::sleep(Duration::from_secs(2));
+            let (c0, b0, t0, cpu0) = (count.load(Ordering::Relaxed), bytes.load(Ordering::Relaxed), Instant::now(), cpu_ticks(pid));
+            std::thread::sleep(Duration::from_secs(6));
+            let secs = t0.elapsed().as_secs_f64();
+            let (c1, b1, cpu1) = (count.load(Ordering::Relaxed), bytes.load(Ordering::Relaxed), cpu_ticks(pid));
+            let alive = matches!(child.try_wait(), Ok(None));
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            let cpu = match (cpu0, cpu1) {
+                (Some(a), Some(b)) => format!("{:.0}% of one core", (b - a) as f64 / ticks_per_sec / secs * 100.0),
+                _ => "?".into(),
+            };
+            if alive || c1 > c0 {
+                println!(
+                    "{:<9} {name:<9} {w}x{h}: {:.0} pictures/s, {:.1} Mbps, processor {cpu}",
+                    kind.id(),
+                    (c1 - c0) as f64 / secs,
+                    (b1 - b0) as f64 * 8.0 / 1e6 / secs
+                );
+            } else {
+                println!("{:<9} {name:<9} FAILED: {}", kind.id(), last_log_line(&log).unwrap_or_else(|| "no pictures".into()));
+            }
+        }
+    }
+    let _ = rt.block_on(picked.portal.session.close());
 }

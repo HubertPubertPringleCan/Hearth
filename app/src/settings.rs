@@ -44,6 +44,8 @@ pub struct Settings {
     pub stream_volumes: HashMap<String, f32>,
     pub notify: NotifyMode,
     pub notify_sound: bool,
+    /// Closing the window hides Hearth in the system tray instead of quitting.
+    pub close_to_tray: bool,
     pub restore_token: Option<String>,
     /// Optional open-source coordination server (Headscale) for the private network.
     pub tailnet_login_server: String,
@@ -94,6 +96,7 @@ impl Default for Settings {
             stream_volumes: HashMap::new(),
             notify: NotifyMode::All,
             notify_sound: true,
+            close_to_tray: true,
             restore_token: None,
             tailnet_login_server: String::new(),
             tailnet_api_token: String::new(),

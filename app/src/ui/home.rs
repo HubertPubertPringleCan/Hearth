@@ -76,13 +76,33 @@ impl HearthApp {
             let two_columns = width > 780.0;
             let card_w = if two_columns { (width - 24.0) / 2.0 } else { width };
             let left_pad = ((ui.available_width() - width) / 2.0).max(0.0);
+            let offline = self.offline();
+            if offline {
+                ui.horizontal_top(|ui| {
+                    ui.add_space(left_pad);
+                    ui.allocate_ui_with_layout(vec2(width, 10.0), Layout::top_down(Align::Min), |ui| self.offline_banner(ui, &ctx, width));
+                });
+                ui.add_space(20.0);
+            }
+            // Offline, everything below is greyed out (it can't work) until the internet is back
+            // or "Use Hearth offline anyway" is pressed.
+            let usable = !offline || self.offline_dismissed;
             ui.horizontal_top(|ui| {
                 ui.add_space(left_pad);
-                ui.allocate_ui_with_layout(vec2(width, 10.0), Layout::top_down(Align::Min), |ui| self.hearth_network_card(ui, &ctx, width));
+                ui.add_enabled_ui(usable, |ui| {
+                    if !usable {
+                        ui.multiply_opacity(0.45);
+                    }
+                    ui.allocate_ui_with_layout(vec2(width, 10.0), Layout::top_down(Align::Min), |ui| self.hearth_network_card(ui, &ctx, width));
+                });
             });
             ui.add_space(20.0);
             ui.horizontal_top(|ui| {
                 ui.add_space(left_pad);
+                if !usable {
+                    ui.disable();
+                    ui.multiply_opacity(0.45);
+                }
                 if two_columns {
                     ui.allocate_ui_with_layout(vec2(card_w, 10.0), Layout::top_down(Align::Min), |ui| self.host_card(ui, &ctx, card_w));
                     ui.add_space(24.0);
@@ -112,6 +132,58 @@ impl HearthApp {
             });
             ui.add_space(24.0);
         });
+    }
+
+    /// The loud "you're offline" panel: a red warning sign, what it means, and what to do.
+    fn offline_banner(&mut self, ui: &mut Ui, ctx: &egui::Context, w: f32) {
+        let red_text = Color32::from_rgb(0xff, 0x9a, 0x9c);
+        let tail_on = self.mesh.lock().unwrap().as_ref().map_or(false, |m| m.connected())
+            || self.tailnet.lock().unwrap().as_ref().map_or(false, |t| t.connected());
+        let checking = self.online_checking.load(std::sync::atomic::Ordering::Relaxed);
+        Frame::new()
+            .fill(Color32::from_rgb(0x3b, 0x17, 0x1a))
+            .stroke(Stroke::new(1.5, C_LIVE))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(18))
+            .show(ui, |ui| {
+                ui.set_width(w - 36.0);
+                ui.horizontal_top(|ui| {
+                    warning_sign(ui, 44.0);
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("You're offline").size(21.0).strong().color(red_text));
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(if tail_on {
+                            "This computer can't reach the internet, so the Hearth network (Tailscale) can't carry anything either, even though it still says it's on."
+                        } else {
+                            "This computer can't reach the internet, and the Hearth network (Tailscale) isn't connected."
+                        }));
+                        ui.label(
+                            RichText::new("Friends can't reach your servers and you can't join theirs until you're back online. Hearth checks again every few seconds.")
+                                .color(C_MUTED),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(!checking, colored_button(if checking { "Checking…" } else { "Check again" }, C_LIVE)).clicked() {
+                                self.check_online(ctx);
+                                self.mesh_checked = None;
+                                self.tailnet_checked = None;
+                            }
+                            if !self.offline_dismissed {
+                                if ui
+                                    .link("Use Hearth offline anyway")
+                                    .on_hover_text("Servers on this computer, and on your home network, still work without the internet")
+                                    .clicked()
+                                {
+                                    self.offline_dismissed = true;
+                                }
+                            } else {
+                                ui.label(RichText::new("Using Hearth offline: only this computer and your home network will work.").size(12.0).color(C_MUTED));
+                            }
+                        });
+                    });
+                });
+            });
     }
 
     fn host_card(&mut self, ui: &mut Ui, ctx: &egui::Context, w: f32) {
