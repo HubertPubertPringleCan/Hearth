@@ -1,0 +1,46 @@
+{
+  "id": "ev_69fe0eac9040c1af39a1739db45d818c73cf3163f32116b5db648fd70587bfab",
+  "subject": {
+    "kind": "elf",
+    "sha256": "e16a2f32aed6976cc0ee977805064a9bbde52e91140cea7ac2487affeb464c43",
+    "name": "updater_bootstrap"
+  },
+  "operation": "native_data_show",
+  "params": {
+    "address": "0x6f5e0",
+    "type": "f64"
+  },
+  "result": {
+    "address": "0x6f5e0",
+    "name": null,
+    "references_to": 26,
+    "section": ".rodata",
+    "type": "f64",
+    "value": "1.0"
+  },
+  "summary": "0x6f5e0 looks like f64.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "no_type_recovery",
+      "message": "the clean-room engine doesn't recover declared types; this reads the bytes and infers what they look like"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x6f5e0"
+    }
+  ],
+  "links": []
+}

@@ -1,0 +1,38 @@
+{
+  "revision": 14,
+  "brief": {
+    "question": "How does the target chat app handle hosting, chat (messages, images, files) and screen-share streaming with adjustable quality, so a lightweight self-hosted Rust/egui version can be built?",
+    "purpose": "Build a self-hosted desktop chat + screen streaming app for the person",
+    "targets": [
+      "/run/user/1000/doc/jzYQFQg2FUIJqTMdm0yVSQ/Discord.deb"
+    ],
+    "constraints": [],
+    "done_when": "A Rust/egui app in app/ that hosts a server, lets others join, chat with images/files, share screens with adjustable quality, and builds."
+  },
+  "plan": [],
+  "hypotheses": [],
+  "findings": [
+    {
+      "id": "fnd_1",
+      "statement": "The package is only an installer/updater bootstrap (Rust, ~9.6 MB) plus a small launcher; it downloads the real chat client from an update server at runtime. Its strings show HTTP/2 download, metrics and an X11/Wayland progress window, but no chat, voice or screen-share code.",
+      "evidence_ids": [
+        "ev_fc3fb315140fe0f6659342f0f8037cb5a7d6d9d7b57966c35e0f0a4e5aeab4c8",
+        "ev_952404c4e2de251dd765bfb4a77e4db4031f05b2c08d6920a5e071f88189c92f"
+      ],
+      "confidence": "observed"
+    },
+    {
+      "id": "fnd_2",
+      "statement": "Launcher main 0x1503a: config dir = $XDG_CONFIG_HOME else $HOME/.config; reads launcher.conf + per-user launcher_settings.toml (channel/executable/repository/version/distribution); passes --no-gui when stdout is a terminal; logs to updater_launcher.log (mode 0666); exits 2 when the bootstrap fails. Updater 0x294fae: overall progress = sum of task shares / max(count, 1.0), kept monotonic, label Downloading then Installing; 0x282772: paused screen with Retry/Cancel.",
+      "evidence_ids": [
+        "ev_34353e78b1d3ce58ef37e48384ca18dc527f4ac8730fafff5deb7df4b4cbd7fe",
+        "ev_d7ed5045783f75de2a3709b6ca86999c0fcdadbe91092b4e4c7c264dde752e73",
+        "ev_054c500f97a67901159e6fd6409ad7d4cf9b15d8ee6198fc21753152a5b9a535",
+        "ev_69fe0eac9040c1af39a1739db45d818c73cf3163f32116b5db648fd70587bfab"
+      ],
+      "confidence": "observed"
+    }
+  ],
+  "handoff": "Round 11: AppImage. tools/make-appimage.sh: cargo build --release, AppDir (AppRun, hearth.desktop, svg icon), downloads AppImage type2 runtime (GitHub continuous, sha 617aa773…), host mksquashfs zstd, output app/dist/Hearth-x86_64.AppImage (7.8 MB). hosting::exe() uses $APPIMAGE so background servers/autostart start from the AppImage file. Tested: AppImage --version, --screenshot, and --server on 7804 (then stopped; its tailscale serve entry removed). Person's Hearth network is signed in (hearth-my-computer 100.99.90.92, serving 7777→17777). GStreamer/Tailscale not bundled (system or auto-download). rebuild_check passed.",
+  "updated": "2026-12-19T10:01:00Z"
+}

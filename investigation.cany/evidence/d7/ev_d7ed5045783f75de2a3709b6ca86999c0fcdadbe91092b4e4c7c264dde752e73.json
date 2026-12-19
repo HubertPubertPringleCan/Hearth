@@ -1,0 +1,351 @@
+{
+  "id": "ev_d7ed5045783f75de2a3709b6ca86999c0fcdadbe91092b4e4c7c264dde752e73",
+  "subject": {
+    "kind": "elf",
+    "sha256": "54b1ce85b371f222238eb6b1df930ed440c68776a6720a58c90f2a8f35cfe4e8",
+    "name": "discord"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 120,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "launcher|conf|socket|sock|url|update|version|channel|repository|executable|--|retry|timeout|second|instance|exec"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x1371",
+        "references": [],
+        "section": ".dynstr",
+        "text": "sysconf"
+      },
+      {
+        "address": "0x15f4",
+        "references": [],
+        "section": ".dynstr",
+        "text": "execvp"
+      },
+      {
+        "address": "0x164b",
+        "references": [],
+        "section": ".dynstr",
+        "text": "gnu_get_libc_version"
+      },
+      {
+        "address": "0x1660",
+        "references": [],
+        "section": ".dynstr",
+        "text": "socketpair"
+      },
+      {
+        "address": "0x86f4",
+        "references": [],
+        "section": ".rodata",
+        "text": "could not execute "
+      },
+      {
+        "address": "0x897a",
+        "references": [
+          {
+            "from": "0x3588",
+            "function": null
+          },
+          {
+            "from": "0x35a0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/../../updater_shared/src/install_state.rs"
+      },
+      {
+        "address": "0x8a92",
+        "references": [],
+        "section": ".rodata",
+        "text": "the CLOEXEC pipe failed: "
+      },
+      {
+        "address": "0x8dc7",
+        "references": [
+          {
+            "from": "0x4833b",
+            "function": "sub_48302"
+          }
+        ],
+        "section": ".rodata",
+        "text": "'Validation on the CLOEXEC pipe failed: "
+      },
+      {
+        "address": "0xa000",
+        "references": [
+          {
+            "from": "0x5bc39",
+            "function": "sub_5bbbd"
+          }
+        ],
+        "section": ".rodata",
+        "text": "y existsoperation would blocknot a directoryis a directorydirectory not emptyread-only filesystem or storage mediumfilesystem loop or indirection limit (e.g. symlink loop)stale network file handleinvalid input parameterinvalid datatimed outwrite zeroseek on unseekable filequota exceededfile too largeresource busyexecutable file busyNotFoundTimedOut"
+      },
+      {
+        "address": "0xa186",
+        "references": [
+          {
+            "from": "0x55cbb",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "--no-guicross-device link or renametoo many linksargument list too longoperation interruptedunsupportedunexpected end of fileout of memoryin progresstoo many open filesinput/output errorother erroruncategorized error"
+      },
+      {
+        "address": "0xa776",
+        "references": [
+          {
+            "from": "0x18f26",
+            "function": "sub_18d20"
+          }
+        ],
+        "section": ".rodata",
+        "text": "errorConnectionRefusedConnectionResetHostUnreachableNetworkUnreachableConnectionAbortedNotConnectedAddrInUseNetworkDownBrokenPipeAlreadyExistsWouldBlockNotADirectoryIsADirectoryDirectoryNotEmptyReadOnlyFilesystemFilesystemLoopStaleNetworkFileHandleInvalidInputInvalidDataWriteZeroStorageFullNotSeekableQuotaExceededFileTooLargeResourceBusyExecutableFileBusyCrossesDevicesTooManyLinksInvalidFilenameArgumentListTooLongInterruptedUnsupportedUnexpectedEofOutOfMemoryInProgressOtherUncategorized"
+      },
+      {
+        "address": "0xb256",
+        "references": [
+          {
+            "from": "0x5931d",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "short read on the CLOEXEC pipe"
+      },
+      {
+        "address": "0xb2c9",
+        "references": [
+          {
+            "from": "0x4b3ad",
+            "function": "sub_4b180"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Once instance has previously been poisoned"
+      },
+      {
+        "address": "0xbab4",
+        "references": [
+          {
+            "from": "0x54857",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": ".config"
+      },
+      {
+        "address": "0xbabb",
+        "references": [
+          {
+            "from": "0x54f8e",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "launcher_settings.toml"
+      },
+      {
+        "address": "0xbad4",
+        "references": [
+          {
+            "from": "0x54e29",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "channel"
+      },
+      {
+        "address": "0xbadb",
+        "references": [
+          {
+            "from": "0x54e64",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "executable"
+      },
+      {
+        "address": "0xbae5",
+        "references": [
+          {
+            "from": "0x54e98",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "repository"
+      },
+      {
+        "address": "0xbaef",
+        "references": [
+          {
+            "from": "0x54ee3",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "version"
+      },
+      {
+        "address": "0xbb27",
+        "references": [
+          {
+            "from": "0x5488d",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "neither HOME nor XDG_CONFIG_HOME is set"
+      },
+      {
+        "address": "0xbb71",
+        "references": [
+          {
+            "from": "0x52601",
+            "function": "sub_525b1"
+          }
+        ],
+        "section": ".rodata",
+        "text": ".__discord_updater_host_install_staging"
+      },
+      {
+        "address": "0xbbee",
+        "references": [
+          {
+            "from": "0x55b8a",
+            "function": "sub_1503a"
+          },
+          {
+            "from": "0x55c1f",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "updater_bootstrap"
+      },
+      {
+        "address": "0xbbff",
+        "references": [
+          {
+            "from": "0x55f31",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "updater_launcher.log"
+      },
+      {
+        "address": "0xbc13",
+        "references": [
+          {
+            "from": "0x53da2",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "launcher.conf"
+      },
+      {
+        "address": "0xbc20",
+        "references": [
+          {
+            "from": "0x543a6",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "invalid launcher.conf"
+      },
+      {
+        "address": "0xbc35",
+        "references": [
+          {
+            "from": "0x543db",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "missing launcher repository"
+      },
+      {
+        "address": "0xbc65",
+        "references": [
+          {
+            "from": "0x5442d",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "XDG_CONFIG_HOME"
+      },
+      {
+        "address": "0xbc74",
+        "references": [
+          {
+            "from": "0x55b1b",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "invalid launcher name"
+      },
+      {
+        "address": "0xbcae",
+        "references": [
+          {
+            "from": "0x55cec",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "--distribution"
+      },
+      {
+        "address": "0xbcbc",
+        "references": [
+          {
+            "from": "0x5499f",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "--distribution="
+      }
+    ],
+    "total": 30
+  },
+  "summary": "30 strings match \"launcher|conf|socket|sock|url|update|version|channel|repository|executable|--|retry|timeout|second|instance|exec\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 30,
+    "total": 30
+  },
+  "locations": [],
+  "links": []
+}

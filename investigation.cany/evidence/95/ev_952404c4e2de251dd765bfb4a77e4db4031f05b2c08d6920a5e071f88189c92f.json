@@ -1,0 +1,1364 @@
+{
+  "id": "ev_952404c4e2de251dd765bfb4a77e4db4031f05b2c08d6920a5e071f88189c92f",
+  "subject": {
+    "kind": "elf",
+    "sha256": "e16a2f32aed6976cc0ee977805064a9bbde52e91140cea7ac2487affeb464c43",
+    "name": "updater_bootstrap"
+  },
+  "operation": "native_rust_binary_show",
+  "params": {
+    "path": null
+  },
+  "result": {
+    "container": "elf",
+    "file_size": 9608744,
+    "path": "/tmp/ca_deb_x/data/usr/share/discord/updater_bootstrap",
+    "report": {
+      "auditable": null,
+      "auditable_error": null,
+      "crates": [
+        {
+          "name": "accesskit",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.24.1"
+        },
+        {
+          "name": "accesskit_atspi_common",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.19.1"
+        },
+        {
+          "name": "accesskit_consumer",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.38.0"
+        },
+        {
+          "name": "accesskit_unix",
+          "occurrences": 14,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.22.1"
+        },
+        {
+          "name": "accesskit_winit",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.33.1"
+        },
+        {
+          "name": "addr2line",
+          "occurrences": 3,
+          "origin": "toolchain-vendored",
+          "source": "toolchain-vendored",
+          "version": "0.27.1"
+        },
+        {
+          "name": "ahash",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.8.12"
+        },
+        {
+          "name": "anyhow",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.102"
+        },
+        {
+          "name": "arrayvec",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.7.8"
+        },
+        {
+          "name": "async-broadcast",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.7.2"
+        },
+        {
+          "name": "async-compression",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.41"
+        },
+        {
+          "name": "async-executor",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.14.0"
+        },
+        {
+          "name": "async-io",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.6.0"
+        },
+        {
+          "name": "async-lock",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "3.4.2"
+        },
+        {
+          "name": "async-process",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.5.0"
+        },
+        {
+          "name": "async-task",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "4.7.1"
+        },
+        {
+          "name": "atomic-waker",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.1.2"
+        },
+        {
+          "name": "atspi-common",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.13.0"
+        },
+        {
+          "name": "atspi-proxies",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.13.0"
+        },
+        {
+          "name": "base64",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.22.1"
+        },
+        {
+          "name": "base64",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.23.1"
+        },
+        {
+          "name": "blocking",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.7.0"
+        },
+        {
+          "name": "brotli-decompressor",
+          "occurrences": 5,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "5.0.0"
+        },
+        {
+          "name": "bytemuck",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.25.2"
+        },
+        {
+          "name": "bytes",
+          "occurrences": 6,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.11.1"
+        },
+        {
+          "name": "calloop",
+          "occurrences": 9,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.13.0"
+        },
+        {
+          "name": "calloop-wayland-source",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.0"
+        },
+        {
+          "name": "clap",
+          "occurrences": 11,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.34.0"
+        },
+        {
+          "name": "compression-codecs",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.37"
+        },
+        {
+          "name": "compression-core",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.31"
+        },
+        {
+          "name": "concurrent-queue",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.5.0"
+        },
+        {
+          "name": "cosmic-text",
+          "occurrences": 9,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.15.0"
+        },
+        {
+          "name": "crc32fast",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.5.0"
+        },
+        {
+          "name": "crossbeam-channel",
+          "occurrences": 6,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.5.17"
+        },
+        {
+          "name": "crossbeam-epoch",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.9.18"
+        },
+        {
+          "name": "dpi",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.1.2"
+        },
+        {
+          "name": "endi",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.1.1"
+        },
+        {
+          "name": "event-listener",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "5.4.2"
+        },
+        {
+          "name": "fastrand",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.4.1"
+        },
+        {
+          "name": "fdeflate",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.7"
+        },
+        {
+          "name": "fontdb",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.23.0"
+        },
+        {
+          "name": "form_urlencoded",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.2.2"
+        },
+        {
+          "name": "futures-channel",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.32"
+        },
+        {
+          "name": "futures-core",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.32"
+        },
+        {
+          "name": "futures-lite",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.6.1"
+        },
+        {
+          "name": "futures-util",
+          "occurrences": 8,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.32"
+        },
+        {
+          "name": "getrandom",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.4"
+        },
+        {
+          "name": "gimli",
+          "occurrences": 3,
+          "origin": "toolchain-vendored",
+          "source": "toolchain-vendored",
+          "version": "0.34.0"
+        },
+        {
+          "name": "h2",
+          "occurrences": 26,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.20"
+        },
+        {
+          "name": "harfrust",
+          "occurrences": 41,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.2"
+        },
+        {
+          "name": "hashbrown",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.16.1"
+        },
+        {
+          "name": "hashbrown",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.17.0"
+        },
+        {
+          "name": "hashbrown",
+          "occurrences": 1,
+          "origin": "toolchain-vendored",
+          "source": "toolchain-vendored",
+          "version": "0.17.1"
+        },
+        {
+          "name": "hex",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.3"
+        },
+        {
+          "name": "http",
+          "occurrences": 7,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.4.0"
+        },
+        {
+          "name": "http-body-util",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.1.5"
+        },
+        {
+          "name": "httparse",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.10.1"
+        },
+        {
+          "name": "hyper",
+          "occurrences": 19,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.12.0"
+        },
+        {
+          "name": "hyper-rustls",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.27.10"
+        },
+        {
+          "name": "hyper-util",
+          "occurrences": 10,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.1.21"
+        },
+        {
+          "name": "icu_normalizer",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.2.0"
+        },
+        {
+          "name": "idna",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.1.0"
+        },
+        {
+          "name": "image",
+          "occurrences": 5,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.25.10"
+        },
+        {
+          "name": "indexmap",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.14.0"
+        },
+        {
+          "name": "ipnet",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.12.0"
+        },
+        {
+          "name": "itoa",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.18"
+        },
+        {
+          "name": "memmap2",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.9.12"
+        },
+        {
+          "name": "miniz_oxide",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.8.9"
+        },
+        {
+          "name": "miniz_oxide",
+          "occurrences": 2,
+          "origin": "toolchain-vendored",
+          "source": "toolchain-vendored",
+          "version": "0.9.1"
+        },
+        {
+          "name": "once_cell",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.21.4"
+        },
+        {
+          "name": "os_info",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "3.14.0"
+        },
+        {
+          "name": "parking",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.2.1"
+        },
+        {
+          "name": "parking_lot_core",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.9.12"
+        },
+        {
+          "name": "percent-encoding",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.3.2"
+        },
+        {
+          "name": "png",
+          "occurrences": 12,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.18.1"
+        },
+        {
+          "name": "polling",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "3.11.0"
+        },
+        {
+          "name": "rand",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.8.5"
+        },
+        {
+          "name": "rayon",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.11.0"
+        },
+        {
+          "name": "rayon-core",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.13.0"
+        },
+        {
+          "name": "read-fonts",
+          "occurrences": 37,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.35.0"
+        },
+        {
+          "name": "read-fonts",
+          "occurrences": 31,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.41.0"
+        },
+        {
+          "name": "reqwest",
+          "occurrences": 9,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.12.28"
+        },
+        {
+          "name": "ring",
+          "occurrences": 38,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.17.14"
+        },
+        {
+          "name": "rusqlite",
+          "occurrences": 6,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.30.0"
+        },
+        {
+          "name": "rustc-demangle",
+          "occurrences": 3,
+          "origin": "toolchain-vendored",
+          "source": "toolchain-vendored",
+          "version": "0.1.28"
+        },
+        {
+          "name": "rustix",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.38.44"
+        },
+        {
+          "name": "rustix",
+          "occurrences": 5,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.1.4"
+        },
+        {
+          "name": "rustls",
+          "occurrences": 30,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.23.46"
+        },
+        {
+          "name": "rustls-pki-types",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.15.1"
+        },
+        {
+          "name": "rustls-webpki",
+          "occurrences": 8,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.103.16"
+        },
+        {
+          "name": "same-file",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.6"
+        },
+        {
+          "name": "scoped-tls",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.1"
+        },
+        {
+          "name": "serde",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.228"
+        },
+        {
+          "name": "serde_core",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.228"
+        },
+        {
+          "name": "serde_json",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.149"
+        },
+        {
+          "name": "signal-hook-registry",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.4.8"
+        },
+        {
+          "name": "skrifa",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.37.0"
+        },
+        {
+          "name": "skrifa",
+          "occurrences": 24,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.44.0"
+        },
+        {
+          "name": "slab",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.12"
+        },
+        {
+          "name": "slotmap",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.1.1"
+        },
+        {
+          "name": "smallvec",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.15.1"
+        },
+        {
+          "name": "smithay-client-toolkit",
+          "occurrences": 9,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.19.2"
+        },
+        {
+          "name": "smol_str",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.2.2"
+        },
+        {
+          "name": "softbuffer",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.8"
+        },
+        {
+          "name": "swash",
+          "occurrences": 6,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.2.10"
+        },
+        {
+          "name": "tar",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.46"
+        },
+        {
+          "name": "textwrap",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.11.0"
+        },
+        {
+          "name": "tiny-skia",
+          "occurrences": 18,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.11.4"
+        },
+        {
+          "name": "tiny-skia-path",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.11.4"
+        },
+        {
+          "name": "tiny-xlib",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.2.5"
+        },
+        {
+          "name": "tinyvec",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.13.3"
+        },
+        {
+          "name": "tokio",
+          "occurrences": 66,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.51.1"
+        },
+        {
+          "name": "tokio-rustls",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.26.6"
+        },
+        {
+          "name": "tokio-util",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.7.18"
+        },
+        {
+          "name": "tower",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.5.3"
+        },
+        {
+          "name": "tower-http",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.6.11"
+        },
+        {
+          "name": "unicode-bidi",
+          "occurrences": 5,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.18"
+        },
+        {
+          "name": "unicode-linebreak",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.1.5"
+        },
+        {
+          "name": "unicode-script",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.5.8"
+        },
+        {
+          "name": "unicode-segmentation",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.13.2"
+        },
+        {
+          "name": "unicode-width",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.1.14"
+        },
+        {
+          "name": "untrusted",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.9.0"
+        },
+        {
+          "name": "url",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.5.8"
+        },
+        {
+          "name": "uuid",
+          "occurrences": 3,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.23.0"
+        },
+        {
+          "name": "walkdir",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.5.0"
+        },
+        {
+          "name": "want",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.2"
+        },
+        {
+          "name": "wayland-backend",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.17"
+        },
+        {
+          "name": "wayland-client",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.31.15"
+        },
+        {
+          "name": "wayland-cursor",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.31.14"
+        },
+        {
+          "name": "wayland-protocols",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.32.13"
+        },
+        {
+          "name": "wayland-protocols-plasma",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.12"
+        },
+        {
+          "name": "wayland-sys",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.31.11"
+        },
+        {
+          "name": "winit",
+          "occurrences": 36,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.30.13"
+        },
+        {
+          "name": "winnow",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "1.0.4"
+        },
+        {
+          "name": "x11-dl",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "2.21.0"
+        },
+        {
+          "name": "x11rb",
+          "occurrences": 5,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.13.2"
+        },
+        {
+          "name": "x11rb-protocol",
+          "occurrences": 6,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.13.2"
+        },
+        {
+          "name": "xcursor",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.11"
+        },
+        {
+          "name": "xkbcommon-dl",
+          "occurrences": 2,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.4.2"
+        },
+        {
+          "name": "yazi",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.2.1"
+        },
+        {
+          "name": "zbus",
+          "occurrences": 36,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "5.19.0"
+        },
+        {
+          "name": "zeno",
+          "occurrences": 4,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "0.3.3"
+        },
+        {
+          "name": "zvariant",
+          "occurrences": 10,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "5.15.1"
+        },
+        {
+          "name": "zvariant_utils",
+          "occurrences": 1,
+          "origin": "index.crates.io-1949cf8c6b5b557f",
+          "source": "registry",
+          "version": "4.2.0"
+        }
+      ],
+      "is_rust": true,
+      "panic_messages": [
+        {
+          "count": 1,
+          "value": "called `Option::unwrap()` on a `None` value"
+        },
+        {
+          "count": 1,
+          "value": "called `Result::unwrap()` on an `Err` value"
+        },
+        {
+          "count": 1,
+          "value": "index out of bounds: the len is "
+        },
+        {
+          "count": 2,
+          "value": "RUST_BACKTRACE"
+        }
+      ],
+      "rustc_commits": [
+        {
+          "count": 83,
+          "value": "73dc9167f1cd099e525c9ade2e068d1907b78564"
+        }
+      ],
+      "rustc_versions": [
+        {
+          "count": 1,
+          "value": "1.99.0-nightly (73dc9167f 2026-08-01)"
+        }
+      ],
+      "signals": [
+        "Rust toolchain source paths (/rustc/<commit>/)",
+        "rustc version string",
+        "144 Cargo dependency paths",
+        "Rust standard-library panic text"
+      ],
+      "source_paths": {
+        "dependencies": 769,
+        "local": [
+          {
+            "count": 2,
+            "value": "https://docs.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_common/rust/delta_update/src/apply.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_common/rust/delta_update/src/lib.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_common/rust/delta_update/src/mt_brotli_decode.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_common/rust/delta_update/src/verify.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_common/rust/endsley_bsdiff/src/lib.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_common/rust/fs_utils/src/lib.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_client/src/api.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_client/src/db.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_client/src/install.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_client/src/lib.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_client/src/query.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_client/src/repair.rs"
+          },
+          {
+            "count": 1,
+            "value": "/ci/build/discord/discord/discord_updater/updater_shared/src/install_state.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/collections/btree/map.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/collections/btree/map/entry.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/collections/btree/navigate.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/collections/btree/node.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/collections/vec_deque/mod.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/io/read.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/io/util.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/raw_vec/mod.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/slice.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/str.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/string.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/alloc/src/sync.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/cell.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/future/ready.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/io/borrowed_buf.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/io/write.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/iter/adapters/step_by.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/num/f32.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/ops/function.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/slice/index.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/slice/iter.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/slice/sort/stable/quicksort.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/str/mod.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/str/pattern.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/sync/atomic.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/core/src/time.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/env.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/os/fd/raw.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/os/unix/net/stream.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/mpmc/array.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/mpmc/context.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/mpmc/list.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/mpmc/mod.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/mpmc/waker.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/mpmc/zero.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/once.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sync/once_lock.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sys/sync/once/futex.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/sys/thread_local/native/lazy.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/thread/functions.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/thread/lifecycle.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/thread/local.rs"
+          },
+          {
+            "count": 1,
+            "value": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/thread/scoped.rs"
+          },
+          {
+            "count": 1,
+            "value": "src/gui.rs"
+          },
+          {
+            "count": 1,
+            "value": "src/gui/render.rs"
+          },
+          {
+            "count": 1,
+            "value": "src/install.rs"
+          },
+          {
+            "count": 1,
+            "value": "src/main.rs"
+          },
+          {
+            "count": 1,
+            "value": "src/progress.rs"
+          }
+        ],
+        "local_truncated": false,
+        "toolchain": 83
+      },
+      "std_layout": "library/ (rustc 1.47 or later)",
+      "strength": "strong",
+      "symbols": {
+        "crates": [],
+        "rust_legacy": 0,
+        "rust_v0": 0,
+        "samples": [],
+        "stripped": true,
+        "total": 420
+      }
+    }
+  },
+  "summary": "Strong Rust evidence rustc 1.99.0-nightly (73dc9167f 2026-08-01): 144 crate(s) from Cargo paths, 62 local source path(s), symbols stripped or absent.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "string_heuristics",
+      "message": "Crates, versions and source paths come from text left in the file; a path next to other text can pick up a few stray characters, and crates without panics or debug paths leave no trace."
+    },
+    {
+      "code": "no_auditable_data",
+      "message": "No cargo-auditable (.dep-v0) section: the crate list is partial and versions come only from paths."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "/tmp/ca_deb_x/data/usr/share/discord/updater_bootstrap"
+    }
+  ],
+  "links": []
+}

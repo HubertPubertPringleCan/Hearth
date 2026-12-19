@@ -1,0 +1,120 @@
+{
+  "id": "ev_ebd7780cf66a386259ae0be76962b608e1c043c2b5fb9be24fca96753e1f95e1",
+  "subject": {
+    "kind": "elf",
+    "sha256": "54b1ce85b371f222238eb6b1df930ed440c68776a6720a58c90f2a8f35cfe4e8",
+    "name": "discord"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "retry|retries|attempt|backoff|timed out|timeout|progress|Downloading|Installing|Updating|Starting|chunk|bytes_per|concurren|parallel|speed|Checking|Launching|Cancel"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x9060",
+        "references": [
+          {
+            "from": "0x5855f",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "\"Bootstrap failed or was canceled: "
+      },
+      {
+        "address": "0xa000",
+        "references": [
+          {
+            "from": "0x5bc39",
+            "function": "sub_5bbbd"
+          }
+        ],
+        "section": ".rodata",
+        "text": "y existsoperation would blocknot a directoryis a directorydirectory not emptyread-only filesystem or storage mediumfilesystem loop or indirection limit (e.g. symlink loop)stale network file handleinvalid input parameterinvalid datatimed outwrite zeroseek on unseekable filequota exceededfile too largeresource busyexecutable file busyNotFoundTimedOut"
+      },
+      {
+        "address": "0xa186",
+        "references": [
+          {
+            "from": "0x55cbb",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "--no-guicross-device link or renametoo many linksargument list too longoperation interruptedunsupportedunexpected end of fileout of memoryin progresstoo many open filesinput/output errorother erroruncategorized error"
+      },
+      {
+        "address": "0xa49d",
+        "references": [
+          {
+            "from": "0x18c74",
+            "function": "sub_18c70"
+          }
+        ],
+        "section": ".rodata",
+        "text": "attempt to divide by zero"
+      },
+      {
+        "address": "0xa4b6",
+        "references": [
+          {
+            "from": "0x18c97",
+            "function": "sub_18c90"
+          }
+        ],
+        "section": ".rodata",
+        "text": "attempt to calculate the remainder with a divisor of zero"
+      },
+      {
+        "address": "0xa776",
+        "references": [
+          {
+            "from": "0x18f26",
+            "function": "sub_18d20"
+          }
+        ],
+        "section": ".rodata",
+        "text": "errorConnectionRefusedConnectionResetHostUnreachableNetworkUnreachableConnectionAbortedNotConnectedAddrInUseNetworkDownBrokenPipeAlreadyExistsWouldBlockNotADirectoryIsADirectoryDirectoryNotEmptyReadOnlyFilesystemFilesystemLoopStaleNetworkFileHandleInvalidInputInvalidDataWriteZeroStorageFullNotSeekableQuotaExceededFileTooLargeResourceBusyExecutableFileBusyCrossesDevicesTooManyLinksInvalidFilenameArgumentListTooLongInterruptedUnsupportedUnexpectedEofOutOfMemoryInProgressOtherUncategorized"
+      },
+      {
+        "address": "0xa9e4",
+        "references": [
+          {
+            "from": "0x584fa",
+            "function": "sub_1503a"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Bootstrap failed or was canceled"
+      }
+    ],
+    "total": 7
+  },
+  "summary": "7 strings match \"retry|retries|attempt|backoff|timed out|timeout|progress|Downloading|Installing|Updating|Starting|chunk|bytes_per|concurren|parallel|speed|Checking|Launching|Cancel\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 7,
+    "total": 7
+  },
+  "locations": [],
+  "links": []
+}

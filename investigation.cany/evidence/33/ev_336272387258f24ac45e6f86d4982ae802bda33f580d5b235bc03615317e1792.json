@@ -1,0 +1,411 @@
+{
+  "id": "ev_336272387258f24ac45e6f86d4982ae802bda33f580d5b235bc03615317e1792",
+  "subject": {
+    "kind": "elf",
+    "sha256": "e16a2f32aed6976cc0ee977805064a9bbde52e91140cea7ac2487affeb464c43",
+    "name": "updater_bootstrap"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^src/|timeout|keepalive|keep_alive|interval"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x70550",
+        "references": [],
+        "section": ".rodata",
+        "text": "SETTINGS_TIMEOUTInvalidDisposeOp"
+      },
+      {
+        "address": "0x87177",
+        "references": [
+          {
+            "from": "0x4058",
+            "function": null
+          },
+          {
+            "from": "0x40a0",
+            "function": null
+          },
+          {
+            "from": "0x4250",
+            "function": null
+          },
+          {
+            "from": "0x4268",
+            "function": null
+          },
+          {
+            "from": "0x43e8",
+            "function": null
+          },
+          {
+            "from": "0x5030",
+            "function": null
+          },
+          {
+            "from": "0x5048",
+            "function": null
+          },
+          {
+            "from": "0x5060",
+            "function": null
+          },
+          {
+            "from": "0x5078",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/main.rs"
+      },
+      {
+        "address": "0x898ca",
+        "references": [
+          {
+            "from": "0x65468",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "busy_timeout"
+      },
+      {
+        "address": "0x8c5f6",
+        "references": [
+          {
+            "from": "0x2b5c8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tower-0.5.3/src/timeout/mod.rs"
+      },
+      {
+        "address": "0x92508",
+        "references": [
+          {
+            "from": "0x45bcbb",
+            "function": "sub_45bbab"
+          },
+          {
+            "from": "0x45bdc0",
+            "function": "sub_45bbab"
+          },
+          {
+            "from": "0x64bfbf",
+            "function": "sub_64bed7"
+          }
+        ],
+        "section": ".rodata",
+        "text": "!inconsistent park_timeout state: "
+      },
+      {
+        "address": "0x930fd",
+        "references": [
+          {
+            "from": "0x40e8",
+            "function": null
+          },
+          {
+            "from": "0x4100",
+            "function": null
+          },
+          {
+            "from": "0x48e0",
+            "function": null
+          },
+          {
+            "from": "0x4a90",
+            "function": null
+          },
+          {
+            "from": "0x4aa8",
+            "function": null
+          },
+          {
+            "from": "0x4ac0",
+            "function": null
+          },
+          {
+            "from": "0x4fb8",
+            "function": null
+          },
+          {
+            "from": "0x4fd0",
+            "function": null
+          },
+          {
+            "from": "0x4fe8",
+            "function": null
+          },
+          {
+            "from": "0x5000",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/gui/render.rs"
+      },
+      {
+        "address": "0x94b49",
+        "references": [
+          {
+            "from": "0x5c198",
+            "function": null
+          },
+          {
+            "from": "0x5c1b0",
+            "function": null
+          },
+          {
+            "from": "0x5c258",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/zbus-5.19.0/src/abstractions/timeout.rs"
+      },
+      {
+        "address": "0x983ca",
+        "references": [
+          {
+            "from": "0x4388",
+            "function": null
+          },
+          {
+            "from": "0x4b80",
+            "function": null
+          },
+          {
+            "from": "0x4eb0",
+            "function": null
+          },
+          {
+            "from": "0x4ec8",
+            "function": null
+          },
+          {
+            "from": "0x4ee0",
+            "function": null
+          },
+          {
+            "from": "0x4ef8",
+            "function": null
+          },
+          {
+            "from": "0x5a08",
+            "function": null
+          },
+          {
+            "from": "0x5a20",
+            "function": null
+          },
+          {
+            "from": "0x5a38",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/gui.rs"
+      },
+      {
+        "address": "0x9a35f",
+        "references": [
+          {
+            "from": "0x4f10",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/progress.rs"
+      },
+      {
+        "address": "0x9bbe7",
+        "references": [
+          {
+            "from": "0x64c05b",
+            "function": "sub_64bed7"
+          }
+        ],
+        "section": ".rodata",
+        "text": "*inconsistent park_timeout state; actual = "
+      },
+      {
+        "address": "0x9d60f",
+        "references": [
+          {
+            "from": "0x65f78",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "timeout"
+      },
+      {
+        "address": "0xa2ab1",
+        "references": [
+          {
+            "from": "0x4190",
+            "function": null
+          },
+          {
+            "from": "0x41a8",
+            "function": null
+          },
+          {
+            "from": "0x41c0",
+            "function": null
+          },
+          {
+            "from": "0x41d8",
+            "function": null
+          },
+          {
+            "from": "0x41f0",
+            "function": null
+          },
+          {
+            "from": "0x4208",
+            "function": null
+          },
+          {
+            "from": "0x4220",
+            "function": null
+          },
+          {
+            "from": "0x4f70",
+            "function": null
+          },
+          {
+            "from": "0x4f88",
+            "function": null
+          },
+          {
+            "from": "0x4fa0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/install.rs"
+      },
+      {
+        "address": "0xfd1ce",
+        "references": [
+          {
+            "from": "0x432b40",
+            "function": "sub_432a20"
+          }
+        ],
+        "section": ".rodata",
+        "text": "http://invalid uri characterinvalid schemeinvalid authorityinvalid portinvalid formatscheme missingauthority missingpath missinguri too longempty stringscheme too longSwitching ProtocolsProcessingEarly HintsCreatedNon Authoritative InformationNo ContentReset ContentPartial ContentMulti-StatusIM UsedMoved PermanentlyFoundSee OtherNot ModifiedUse ProxyTemporary RedirectPermanent RedirectBad RequestUnauthorizedForbiddenNot FoundMethod Not AllowedNot AcceptableProxy Authentication RequiredRequest TimeoutLength RequiredPrecondition FailedPayload Too LargeURI Too LongUnsupported Media TypeRange Not SatisfiableExpectation FailedI'm a teapotMisdirected RequestUnprocessable EntityLockedFailed DependencyToo EarlyPrecondition RequiredToo Many RequestsRequest Header Fields Too LargeUnavailable For Legal ReasonsInternal Server ErrorNot ImplementedBad GatewayService UnavailableGateway TimeoutHTTP Version Not SupportedVariant Also NegotiatesInsufficient StorageLoop DetectedNot ExtendedNetwork Authentication Required"
+      },
+      {
+        "address": "0xfde9c",
+        "references": [
+          {
+            "from": "0x43c108",
+            "function": "sub_43c0a7"
+          }
+        ],
+        "section": ".rodata",
+        "text": "CHUNK_SIZE_MAX_BYTES should fit any usizepong received implies ping_sent_atbdp enabled implies byteskeep_alive expects last_read_at"
+      },
+      {
+        "address": "0xfe17b",
+        "references": [
+          {
+            "from": "0x43eae3",
+            "function": "sub_43e9e3"
+          },
+          {
+            "from": "0x43eb8e",
+            "function": "sub_43e9e3"
+          }
+        ],
+        "section": ".rodata",
+        "text": "is_lastKeepAliveTimedOuthyper::ErrorStartSizeLwsSizeLfBodyCrBodyLfTrailerTrailerLfEndCrEndLfEndParseIncompleteMessageBodyWriteHttp2MethodVersionVersionH2UriHeaderNameHeaderValueNewLineTokenTooManyHeadersContentLengthInvalidTransferEncodingUnexpectedInvalidConnectWithBodyServiceNoUpgradeManualUpgradeDispatchGonehyper_util::client::legacy::connect::http::HttpInfo"
+      },
+      {
+        "address": "0x132281",
+        "references": [
+          {
+            "from": "0x4a8e00",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "internal error: entered unreachable code: Initiator::User should not error sending resetinterval assumes timeout"
+      },
+      {
+        "address": "0x132c43",
+        "references": [
+          {
+            "from": "0x43ea40",
+            "function": "sub_43e9e3"
+          },
+          {
+            "from": "0x4a3ddc",
+            "function": "sub_4a37f8"
+          }
+        ],
+        "section": ".rodata",
+        "text": "KeepAlive"
+      },
+      {
+        "address": "0x162008",
+        "references": [
+          {
+            "from": "0x79d814",
+            "function": "sub_79cff2"
+          },
+          {
+            "from": "0x79d9ae",
+            "function": "sub_79cff2"
+          }
+        ],
+        "section": ".rodata",
+        "text": "org.freedesktop.DBus.Error.Timeout"
+      },
+      {
+        "address": "0x162cae",
+        "references": [
+          {
+            "from": "0x4e7e86",
+            "function": "sub_4e7d60"
+          }
+        ],
+        "section": ".rodata",
+        "text": "AccessDeniedAuthFailedTimeoutNoNetworkAddressInUseDisconnectedInvalidArgsFileNotFoundFileExistsUnknownMethodUnknownObjectUnknownPropertyMatchRuleNotFoundSpawnExecFailedSpawnForkFailedSpawnChildSignaledSpawnFailedSpawnFailedToSetupSpawnConfigInvalidSpawnServiceNotValidSpawnServiceNotFoundSpawnPermissionsInvalidSpawnNoMemoryUnixProcessIdUnknownInvalidFileContentSELinuxSecurityContextUnknownAdtAuditDataUnknownObjectPathInUseInconsistentMessageNotContainer"
+      }
+    ],
+    "total": 19
+  },
+  "summary": "19 strings match \"^src/|timeout|keepalive|keep_alive|interval\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 19,
+    "total": 19
+  },
+  "locations": [],
+  "links": []
+}

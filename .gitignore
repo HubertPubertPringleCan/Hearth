@@ -1,0 +1,9 @@
+# build output
+app/target/
+app/dist/
+# private logs / session data
+agent-session.jsonl
+build-activity.log
+usage.json
+inbox/
+pinned/play.log

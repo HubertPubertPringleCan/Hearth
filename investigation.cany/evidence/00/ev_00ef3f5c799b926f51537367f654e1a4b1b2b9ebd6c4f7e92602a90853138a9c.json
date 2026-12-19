@@ -1,0 +1,1193 @@
+{
+  "id": "ev_00ef3f5c799b926f51537367f654e1a4b1b2b9ebd6c4f7e92602a90853138a9c",
+  "subject": {
+    "kind": "elf",
+    "sha256": "e16a2f32aed6976cc0ee977805064a9bbde52e91140cea7ac2487affeb464c43",
+    "name": "updater_bootstrap"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "retry|retries|attempt[^ ]|backoff|Downloading|Installing|Updating|Starting|Checking|Launching|Cancel|progress|Failed to download|Retry|status code|User-Agent|timeout_ms|_ms$|bytes"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x6f4a0",
+        "references": [
+          {
+            "from": "0x35c400",
+            "function": "sub_35c29d"
+          },
+          {
+            "from": "0x35ece9",
+            "function": "sub_35eb86"
+          }
+        ],
+        "section": ".rodata",
+        "text": "childrentrailersno_proxyCanceledexporterCherokeeMongoliaXIfEvent"
+      },
+      {
+        "address": "0x6fd18",
+        "references": [],
+        "section": ".rodata",
+        "text": "progress"
+      },
+      {
+        "address": "0x78620",
+        "references": [],
+        "section": ".rodata",
+        "text": "retrying requires cloned request"
+      },
+      {
+        "address": "0x78680",
+        "references": [],
+        "section": ".rodata",
+        "text": "ResumptionAttemptedWithVariedEmsRelativeUrlWithCannotBeABaseBase"
+      },
+      {
+        "address": "0x78740",
+        "references": [
+          {
+            "from": "0x492da7",
+            "function": "sub_492274"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: slot.is_none()RefusedToFollowHelloRetryRequestInvalid line ending in handshake"
+      },
+      {
+        "address": "0x8435c",
+        "references": [],
+        "section": ".rodata",
+        "text": " bytes failed\n"
+      },
+      {
+        "address": "0x85272",
+        "references": [
+          {
+            "from": "0x2b868",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.11.1/src/buf/chain.rs"
+      },
+      {
+        "address": "0x85973",
+        "references": [
+          {
+            "from": "0x646b8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "frame starting offset must be a non-negative number"
+      },
+      {
+        "address": "0x86f47",
+        "references": [],
+        "section": ".rodata",
+        "text": "failed memory resize %u to %u bytes"
+      },
+      {
+        "address": "0x87256",
+        "references": [],
+        "section": ".rodata",
+        "text": " bytes, but nbytes is "
+      },
+      {
+        "address": "0x87c92",
+        "references": [],
+        "section": ".rodata",
+        "text": ".installing"
+      },
+      {
+        "address": "0x885fb",
+        "references": [],
+        "section": ".rodata",
+        "text": " (bytes "
+      },
+      {
+        "address": "0x8864b",
+        "references": [],
+        "section": ".rodata",
+        "text": " (bytes "
+      },
+      {
+        "address": "0x894f6",
+        "references": [
+          {
+            "from": "0x4a918",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "cancel"
+      },
+      {
+        "address": "0x8a6b4",
+        "references": [
+          {
+            "from": "0x490a0",
+            "function": null
+          },
+          {
+            "from": "0x490b8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.11.1/src/buf/take.rs"
+      },
+      {
+        "address": "0x8c12f",
+        "references": [],
+        "section": ".rodata",
+        "text": "cannot open savepoint - SQL statements in progress"
+      },
+      {
+        "address": "0x8eefa",
+        "references": [],
+        "section": ".rodata",
+        "text": "wl_display_cancel_read"
+      },
+      {
+        "address": "0x8f3dd",
+        "references": [],
+        "section": ".rodata",
+        "text": "failed to allocate %u bytes of memory"
+      },
+      {
+        "address": "0x917a8",
+        "references": [],
+        "section": ".rodata",
+        "text": "Fragmentation of %u bytes reported as %u on page %u"
+      },
+      {
+        "address": "0x925e8",
+        "references": [],
+        "section": ".rodata",
+        "text": "JoinError::Cancelled("
+      },
+      {
+        "address": "0x92609",
+        "references": [],
+        "section": ".rodata",
+        "text": " was cancelled"
+      },
+      {
+        "address": "0x9374e",
+        "references": [
+          {
+            "from": "0x406b8",
+            "function": null
+          },
+          {
+            "from": "0x406d0",
+            "function": null
+          },
+          {
+            "from": "0x406e8",
+            "function": null
+          },
+          {
+            "from": "0x40700",
+            "function": null
+          },
+          {
+            "from": "0x40718",
+            "function": null
+          },
+          {
+            "from": "0x40730",
+            "function": null
+          },
+          {
+            "from": "0x40748",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tower-0.5.3/src/retry/budget/tps_budget.rs"
+      },
+      {
+        "address": "0x96465",
+        "references": [],
+        "section": ".rodata",
+        "text": "Node %lld is too small (%d bytes)"
+      },
+      {
+        "address": "0x96806",
+        "references": [],
+        "section": ".rodata",
+        "text": " bytes from index "
+      },
+      {
+        "address": "0x972a2",
+        "references": [],
+        "section": ".rodata",
+        "text": "cannot release savepoint - SQL statements in progress"
+      },
+      {
+        "address": "0x972d8",
+        "references": [],
+        "section": ".rodata",
+        "text": "cannot commit transaction - SQL statements in progress"
+      },
+      {
+        "address": "0x97abd",
+        "references": [],
+        "section": ".rodata",
+        "text": "'Attempted to register forbidden signal "
+      },
+      {
+        "address": "0x98871",
+        "references": [
+          {
+            "from": "0x2b7c0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tower-0.5.3/src/retry/future.rs"
+      },
+      {
+        "address": "0x99acd",
+        "references": [],
+        "section": ".rodata",
+        "text": "G bytes failed\nskipping backtrace printing to avoid potential recursion\n"
+      },
+      {
+        "address": "0x9a263",
+        "references": [],
+        "section": ".rodata",
+        "text": "Node %lld is too small for cell count of %d (%d bytes)"
+      },
+      {
+        "address": "0x9a35f",
+        "references": [
+          {
+            "from": "0x4f10",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "src/progress.rs"
+      },
+      {
+        "address": "0x9ab2d",
+        "references": [],
+        "section": ".rodata",
+        "text": "*could not retrieve random bytes for uuid: "
+      },
+      {
+        "address": "0x9de2c",
+        "references": [
+          {
+            "from": "0x11cf0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.11.1/src/buf/limit.rs"
+      },
+      {
+        "address": "0xa0377",
+        "references": [
+          {
+            "from": "0xbf18",
+            "function": null
+          },
+          {
+            "from": "0xbf30",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.11.1/src/lib.rs"
+      },
+      {
+        "address": "0xa1eb0",
+        "references": [
+          {
+            "from": "0xbee8",
+            "function": null
+          },
+          {
+            "from": "0xbf00",
+            "function": null
+          },
+          {
+            "from": "0xbfc0",
+            "function": null
+          },
+          {
+            "from": "0xbfd8",
+            "function": null
+          },
+          {
+            "from": "0xc0e0",
+            "function": null
+          },
+          {
+            "from": "0xc0f8",
+            "function": null
+          },
+          {
+            "from": "0x48fb0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.11.1/src/bytes.rs"
+      },
+      {
+        "address": "0xa5276",
+        "references": [],
+        "section": ".rodata",
+        "text": " more bytes"
+      },
+      {
+        "address": "0xa6c74",
+        "references": [],
+        "section": ".rodata",
+        "text": " bytes"
+      },
+      {
+        "address": "0xa7092",
+        "references": [
+          {
+            "from": "0x64670",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "frame starting offset must be a non-negative integer"
+      },
+      {
+        "address": "0xa73bd",
+        "references": [],
+        "section": ".rodata",
+        "text": "cannot VACUUM - SQL statements in progress"
+      },
+      {
+        "address": "0xa7d46",
+        "references": [
+          {
+            "from": "0xbff0",
+            "function": null
+          },
+          {
+            "from": "0xc008",
+            "function": null
+          },
+          {
+            "from": "0xc020",
+            "function": null
+          },
+          {
+            "from": "0xc038",
+            "function": null
+          },
+          {
+            "from": "0x40580",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.11.1/src/bytes_mut.rs"
+      },
+      {
+        "address": "0xa87a5",
+        "references": [
+          {
+            "from": "0x2811a3",
+            "function": "sub_27f21f"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Installation canceled\n"
+      },
+      {
+        "address": "0xa88cf",
+        "references": [
+          {
+            "from": "0x287de2",
+            "function": "sub_287dc5"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Checking for updates…"
+      },
+      {
+        "address": "0xa896b",
+        "references": [
+          {
+            "from": "0x282f28",
+            "function": "sub_282772"
+          },
+          {
+            "from": "0x2918a9",
+            "function": "sub_29123d"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Retry"
+      },
+      {
+        "address": "0xb1903",
+        "references": [
+          {
+            "from": "0x299b14",
+            "function": "sub_2963ce"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Error while checking for XInput2 query version reply"
+      },
+      {
+        "address": "0xb1be5",
+        "references": [
+          {
+            "from": "0x29520e",
+            "function": "sub_294fae"
+          },
+          {
+            "from": "0x29525a",
+            "function": "sub_294fae"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Downloading"
+      },
+      {
+        "address": "0xb1bf0",
+        "references": [
+          {
+            "from": "0x295276",
+            "function": "sub_294fae"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Installing"
+      },
+      {
+        "address": "0xb1c43",
+        "references": [
+          {
+            "from": "0x27d688",
+            "function": "sub_27d644"
+          },
+          {
+            "from": "0x27d693",
+            "function": "sub_27d644"
+          },
+          {
+            "from": "0x27d743",
+            "function": "sub_27d718"
+          },
+          {
+            "from": "0x27d74e",
+            "function": "sub_27d718"
+          },
+          {
+            "from": "0x27d842",
+            "function": "sub_27d80f"
+          },
+          {
+            "from": "0x283e71",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x283eea",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x283ef6",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x283f34",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284066",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2840a7",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2841cd",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28420c",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28436f",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284382",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2843c5",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2844e7",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2845ff",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28464c",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284aa5",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284ac1",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284b30",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284b69",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284bf6",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28c5d3",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28c5de",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28ca38",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28ca43",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28d414",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28d41f",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28da76",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28da81",
+            "function": "sub_28b81f"
+          }
+        ],
+        "section": ".rodata",
+        "text": "DISCORD_BOOTSTRAP_X11_RETRYCould not load the required symbols from libwayland-client.so.0 / libwayland-client.soCould not load the required symbols from libxkbcommon-x11.so.0 / libxkbcommon-x11.soCould not load the required symbols from libxkbcommon.so.0 / libxkbcommon.sono-guiroot-pathrelease-channelrepository-urldistributionname_targetupdate_idsize_bytesduration_mssuccessarch_targethost_version_targetmodule_version_targethost_version_frommodule_version_fromarch_fromtask_hostDownloadMetricsFailed to spawn XCB connectionFailed to wrap XCB connectionCombinedMetricsdownload_duration_msinstall_duration_mstotal_duration_msPingErrorFailed to send geometry requestFailed to send window attributes requestFailed to generate GC IDFailed to send GC creation requestFailed to create GCFailed to get geometry replyFailed to get window attributes replyFailed to resize X11 bufferNamedCharacterdevice_idphaseforceLineDeltaPixelDeltaModifiersKeysInnerSizeWriternew_inner_sizetransition_statusMust set size of surface before calling `present_with_damage()`RightNumpadCalibratedmax_possible_forcealtitude_angleNormalizedKeyEventExtratext_with_all_modifierskey_without_modifiersModifiersStateFromUtf8ErrorbytesMiddleForwardActivationTokentokenLaunchPointerMetricsinstall_state_successinstall_state_cleanup_successlinux_symlink_successMust set size of surface before calling `buffer_mut()`Failed to create proxy for surface ID.UpdaterMetricsDownloadUpdaterMetricsInstallUpdaterMetricsCombinedUpdaterMetricsTransitionStatusUpdaterMetricsLaunchPointerBadMessageBackendNewEventsWindowEventwindow_ideventDeviceEventUserEventSuspendedResumedAboutToWaitLoopExitingMemoryWarningWe just created this registryphysical_keylogical_keyrepeatplatform_specificAsyncRequestSerialBackquoteBackslashBracketLeftBracketRightCommaDigit0Digit1Digit2Digit3Digit4Digit5Digit6Digit7Digit8Digit9EqualIntlBackslashIntlRoIntlYenMinusPeriodQuoteSemicolonSlashAltLeftBackspaceControlLeftControlRightSuperLeftSuperRightShiftLeftShiftRightSpaceTabConvertLang1Lang2Lang3Lang4Lang5NonConvertDeleteInsertPageUpArrowDownArrowLeftArrowRightArrowUpNumLockNumpad0Numpad1Numpad2Numpad3Numpad4Numpad5Numpad6Numpad7Numpad8Numpad9NumpadAddNumpadBackspaceNumpadClearNumpadCommaNumpadDecimalNumpadDivideNumpadEnterNumpadEqualNumpadHashNumpadMemoryAddNumpadMemoryClearNumpadMemoryRecallNumpadMemoryStoreNumpadMemorySubtractNumpadMultiplyNumpadParenLeftNumpadStarNumpadSubtractEscapeFnFnLockPrintScreenScrollLockPauseBrowserBackBrowserForwardBrowserHomeBrowserRefreshBrowserSearchBrowserStopEjectLaunchApp1LaunchApp2LaunchMailMediaPlayPauseMediaSelectMediaStopMediaTrackNextMediaTrackPreviousPowerSleepAudioVolumeDownAudioVolumeMuteAudioVolumeUpWakeUpHyperTurboAbortResumeSuspendAgainCutPastePropsSelectF1F2F3F4F5F6F7F8F9F10F11F12F13F14F15F16F17F18F19F20F21F22F23F24F25F26F27F28F29F30F31F32F33F34F35pressed_modsEnabledPreeditCommitLightAltControlShiftSymbolSymbolLockSuperClearCrSelExSelAcceptExecuteBrightnessDownBrightnessUpLogOffHibernateStandbyAllCandidatesAlphanumericCodeInputComposeFinalModeGroupFirstGroupLastGroupNextGroupPreviousModeChangeNextCandidatePreviousCandidateProcessSingleCandidateHangulModeHanjaModeJunjaModeHankakuKanjiModeRomajiZenkakuZenkakuHankakuSoft1Soft2Soft3Soft4ChannelDownChannelUpCloseMailForwardMailReplyMediaCloseMediaPauseMediaPlayMediaRecordMediaRewindPrintSpellCheckKey11Key12AudioBalanceRightAudioBassBoostDownAudioBassBoostToggleAudioFaderFrontAudioFaderRearAudioSurroundModeNextAudioTrebleDownAudioTrebleUpMicrophoneVolumeDownMicrophoneVolumeUpMicrophoneVolumeMuteSpeechCorrectionListSpeechInputToggleLaunchApplication1LaunchApplication2LaunchCalendarLaunchContactsLaunchMediaPlayerLaunchMusicPlayerLaunchPhoneLaunchScreenSaverLaunchSpreadsheetLaunchWebCamLaunchWordProcessorAppSwitchCameraCameraFocusEndCallGoBackGoHomeHeadsetHookMannerModeVoiceDialTVTVAntennaCableTVAudioDescriptionTVAudioDescriptionMixDownTVAudioDescriptionMixUpTVContentsMenuTVDataServiceTVInputTVInputComponent1TVInputComponent2TVInputComposite1TVInputComposite2TVInputHDMI1TVInputHDMI2TVInputHDMI3TVInputHDMI4TVInputVGA1TVMediaContextTVNe"
+      },
+      {
+        "address": "0xb519d",
+        "references": [
+          {
+            "from": "0x35bbbc",
+            "function": "sub_35afe5"
+          },
+          {
+            "from": "0x35e624",
+            "function": "sub_35da4d"
+          }
+        ],
+        "section": ".rodata",
+        "text": "ProgressBar"
+      },
+      {
+        "address": "0xb5daa",
+        "references": [
+          {
+            "from": "0x3970b3",
+            "function": "sub_396b56"
+          }
+        ],
+        "section": ".rodata",
+        "text": "amount of bytes read does not match"
+      },
+      {
+        "address": "0xb748c",
+        "references": [
+          {
+            "from": "0x39a36a",
+            "function": "sub_39a330"
+          }
+        ],
+        "section": ".rodata",
+        "text": "attempted to finish a map with a partial entry"
+      },
+      {
+        "address": "0xb74ba",
+        "references": [
+          {
+            "from": "0x39a316",
+            "function": "sub_39a160"
+          }
+        ],
+        "section": ".rodata",
+        "text": "attempted to begin a new map entry without completing the previous one"
+      },
+      {
+        "address": "0xb755c",
+        "references": [
+          {
+            "from": "0x3a07f5",
+            "function": "sub_3a07a0"
+          }
+        ],
+        "section": ".rodata",
+        "text": "0000000000000000000000000000000000000000000000000000000000000000permission deniedconnection refusednetwork unreachableconnection abortednot connectedaddress in useaddress not availablenetwork downbroken pipeentity already existsoperation would blocknot a directoryis a directorydirectory not emptyread-only filesystem or storage mediumfilesystem loop or indirection limit (e.g. symlink loop)stale network file handleinvalid input parameterinvalid datawrite zeroseek on unseekable filequota exceededfile too largeresource busyexecutable file busycross-device link or renametoo many linksargument list too longoperation interruptedunsupportedout of memoryin progresstoo many open filesinput/output errorother erroruncategorized error"
+      },
+      {
+        "address": "0xe1741",
+        "references": [
+          {
+            "from": "0x3d2ed3",
+            "function": "sub_3d2e7c"
+          }
+        ],
+        "section": ".rodata",
+        "text": "internal error: entered unreachable code: Impossible to allocate more than isize::MAX bytesdeflate decompression errorrequires a dictionary"
+      },
+      {
+        "address": "0xe1a08",
+        "references": [
+          {
+            "from": "0x3a1349",
+            "function": "sub_3a1210"
+          },
+          {
+            "from": "0x3a13cf",
+            "function": "sub_3a1210"
+          },
+          {
+            "from": "0x3a1737",
+            "function": "sub_3a1600"
+          },
+          {
+            "from": "0x3a17bc",
+            "function": "sub_3a1600"
+          },
+          {
+            "from": "0x3a1a14",
+            "function": "sub_3a1190"
+          },
+          {
+            "from": "0x3a1a62",
+            "function": "sub_3a1190"
+          },
+          {
+            "from": "0x3a428b",
+            "function": "sub_3a4140"
+          },
+          {
+            "from": "0x3a4312",
+            "function": "sub_3a4140"
+          },
+          {
+            "from": "0x3a4686",
+            "function": "sub_3a4540"
+          },
+          {
+            "from": "0x3a470c",
+            "function": "sub_3a4540"
+          },
+          {
+            "from": "0x3a4979",
+            "function": "sub_3a40c0"
+          },
+          {
+            "from": "0x3a49ca",
+            "function": "sub_3a40c0"
+          },
+          {
+            "from": "0x3a50fa",
+            "function": "sub_3a50e0"
+          }
+        ],
+        "section": ".rodata",
+        "text": "+SecRandomCopyBytes: iOS Security framework failureRtlGenRandom: Windows system function failureRDRAND: failed multiple times: CPU issue likelyRDRAND: instruction not supportedWeb Crypto API is unavailableCalling Web API crypto.getRandomValues failedrandSecure: VxWorks RNG module is not initializedNode.js crypto CommonJS module is unavailableCalling Node.js API crypto.randomFillSync failedNode.js ES modules are not directly supported, see https://docs.rs/getrandom#nodejs-es-module-supportgetrandom: this target is not supportederrno: did not return a positive valueunexpected situation"
+      },
+      {
+        "address": "0xe8848",
+        "references": [
+          {
+            "from": "0x3d8cee",
+            "function": "sub_3d8c95"
+          }
+        ],
+        "section": ".rodata",
+        "text": "HalfClosedLocalinactive streamunexpected frame typepayload too bigrelease capacity too bigstream ID overflowedmalformed headersrequest URI missing scheme and authoritypoll_reset after send_response is illegalsend_ping before received previous pongsending SETTINGS before received previous ACKsending PUSH_PROMISE to peer who disabled server pushinvalid informational status code"
+      },
+      {
+        "address": "0xfd7c6",
+        "references": [
+          {
+            "from": "0x436d79",
+            "function": "sub_436bb8"
+          }
+        ],
+        "section": ".rodata",
+        "text": "http::Error<unknown status code>MaxSizeReachedInvalidHeaderValuefailed to parse header valueInvalidStatusCodeinvalid status codeInvalidMethodinvalid HTTP methodInvalidHeaderNameinvalid HTTP header nameInvalidUriCharInvalidSchemeSchemeMissingPathAndQueryMissingTooLongSchemeTooLong"
+      },
+      {
+        "address": "0xfdb9f",
+        "references": [
+          {
+            "from": "0x3dfac7",
+            "function": "sub_3dfa3e"
+          },
+          {
+            "from": "0x4a1e78",
+            "function": "sub_4a17fa"
+          }
+        ],
+        "section": ".rodata",
+        "text": "PATCHinvalid HTTP method parsedinvalid HTTP version parsedinvalid HTTP version parsed (found HTTP2 preface)invalid URIinvalid HTTP header parsedinvalid content-length parsedunexpected transfer-encoding parsedmessage head is too largeinvalid HTTP status-code parsedinternal error inside Hyper and/or its dependencies, please reporterror from user's Body streamuser body write aborteduser sent CONNECT request with non-zero bodyerror from user's Serviceno upgrade availableupgrade expected but low level API in usedispatch task is goneconnection closed before message completedreceived unexpected message from connectionoperation was canceledchannel closederror reading a body from connectionerror writing a body to connectionerror shutting down connectionhttp2 error"
+      },
+      {
+        "address": "0xfde9c",
+        "references": [
+          {
+            "from": "0x43c108",
+            "function": "sub_43c0a7"
+          }
+        ],
+        "section": ".rodata",
+        "text": "CHUNK_SIZE_MAX_BYTES should fit any usizepong received implies ping_sent_atbdp enabled implies byteskeep_alive expects last_read_at"
+      },
+      {
+        "address": "0xfe506",
+        "references": [
+          {
+            "from": "0x4bb732",
+            "function": "sub_4b7ae1"
+          }
+        ],
+        "section": ".rodata",
+        "text": "authority is validinvalid URL, scheme is not httpinvalid URL, host is missinginvalid URL, scheme is missingtcp open errortcp set_nonblocking errortcp bind interface errortcp set_mark errortcp bind local errortunnel error: failed to create underlying connectionio error establishing tunnelmissing destination hostproxy authorization requiredproxy response headers too longunexpected end of fileunsuccessfulConnectErrorhyper_util::client::legacy::Errorrequest was canceledchecked out connection was closedChannelClosedUserUnsupportedRequestMethodUserUnsupportedVersionUserAbsoluteUriRequiredSendRequestInvalidUriInvalidUriParts"
+      },
+      {
+        "address": "0x120765",
+        "references": [
+          {
+            "from": "0x29f9d4",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fa1e",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fa5c",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fc74",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fcac",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fcc2",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fd09",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x29fd84",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x2a4c69",
+            "function": "sub_29ead7"
+          },
+          {
+            "from": "0x3d38eb",
+            "function": "sub_3d3846"
+          },
+          {
+            "from": "0x44e900",
+            "function": "sub_44e8d2"
+          },
+          {
+            "from": "0x44e90e",
+            "function": "sub_44e8d2"
+          },
+          {
+            "from": "0x44e923",
+            "function": "sub_44e8d2"
+          },
+          {
+            "from": "0x44e983",
+            "function": "sub_44e970"
+          },
+          {
+            "from": "0x44e98a",
+            "function": "sub_44e970"
+          },
+          {
+            "from": "0x44ea54",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ea6b",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ea99",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eac7",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eade",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eaf5",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eb0c",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eb25",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eb3c",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eb53",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44eb98",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ebac",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ebc3",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ebda",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ebf3",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ec07",
+            "function": "sub_44ea33"
+          },
+          {
+            "from": "0x44ec20",
+            "function": "sub_44ea33"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.filled >= old_filledassertion failed: buffer.len().is_multiple_of(from_layout.channels())input layout already allocated with appropriate layoutcast_pixels returned the right number of pixelsXML:com.adobe.xmpRaw profile type iptcRaw profile type 8bimassertion failed: self.subframe.current_interlace_info.is_none()assertion failed: self.unfiltering_buffer.remaining_bytes() > 0assertion failed: self.remaining_frames > 0ffParameterErrorImageBufferSizeactualPolledAfterEndOfImagePolledAfterFatalErrorPngGifPnmTgaDdsBmpIcoHdrOpenExrQoiPcxUnrepresentableInvalidKeywordSizeMissingNullSeparatorInflationErrorOutOfDecompressionSpaceInvalidCompressionMethodInvalidCompressionFlagMissingCompressionFlagTryReserveErrorL8La8Rgba8L16Rgb16Rgba16Rgb32FRgba32FBt709Bt470MBt470BGBt601Smpte240mLinearLog100LogSqrtIec61966_2_4Bt1361Bt2020_10bitBt2020_12bitSmpte2084Bt2100HlgA8L1La1Rgba1L2La2Rgba2L4La4Rgba4Rgb5x1Bgra8Cmyk8Cmyk16UsFCCSmpte170mYCgCoBt2020NonConstantBt2020ConstantSmpte2085ChromaticityDerivedNonConstantChromaticityDerivedConstantBt2100IptPqC2YCgCoReYCgCoRoNarrowRangeFullRangeThe image format could not be determinedAllocErrornon_exhaustiveThe Image's dimensions are either too small or too largeThe end the image stream has been reached due to a previous errorThe end of the image has been reachedFormatParameterprimariesmatrixfull_rangeFormatErrorFormat errorCrcMismatchcrc_valcrc_sumchunkMissingFctlChunkBeforeIhdrAfterIdatBeforePlteAfterPlteOutsidePlteIdatDuplicateChunkApngOrderShortPalettelenInvalidSbitChunkSizecolor_typeInvalidSbitsample_depthPaletteRequiredInvalidColorBitDepthInvalidDimensionsInvalidBitDepthInvalidBlendOpInvalidUnitInvalidSrgbRenderingIntentUnknownCompressionMethodUnknownFilterMethodUnknownInterlaceMethodBadSubFrameBoundsCorruptFlateStreamNoMoreImageDataBadTextEncodingFdatShorterThanFourBytesUnexpectedRestartOfDataChunkSequenceUnrecognizedCriticalChunkBadGammaValueImage size exceeds limitMemory limit exceededThe following strict limits are specified but not supported by the opertation: `Unknown`Rgb240mGenericFilmRgb2020XyzSmpteRp431SmpteRp432Industry22assertion failed: head.len() + tail.len() <= 8PrefixLenErrordlopen failed, but system did not report the errordlsym failed, but system did not report the errordlclose failed, but system did not report the errorLoadLibraryExW failedLoadLibraryExW failed, but system did not report the errorGetModuleHandleExW failedGetModuleHandleExWUnknown failed, but system did not report the errorGetProcAddress failedGetProcAddress failed, but system did not report the errorFreeLibrary failedFreeLibrary failed, but system did not report the errorrequested type cannot possibly workcould not create a C string from bytescould not create a C string from bytes with trailing nullSuccessful resultSQL error or missing databaseInternal logic error in SQLiteAccess permission deniedCallback routine requested an abortThe database file is lockedA table in the database is lockedA malloc() failedAttempt to write a readonly databaseOperation terminated by sqlite3_interrupt()Some kind of disk I/O error occurredThe database disk image is malformedUnknown opcode in sqlite3_file_control()Insertion failed because database is fullDatabase lock protocol errorDatabase is emptyThe database schema changedString or BLOB exceeds size limitAbort due to constraint violationData type mismatchLibrary used incorrectlyUses OS features not supported on hostAuthorization deniedAuxiliary database format error2nd parameter to sqlite3_bind out of rangeFile opened that is not a database fileWarnings from sqlite3_log()sqlite3_step() has another row readysqlite3_step() has finished executingSQLITE_ERROR_MISSING_COLLSEQSQLITE_ERROR_RETRYSQLITE_ERROR_SNAPSHOTError reading from diskUnable to obtain number of requested bytes (file truncated?)Error writing to diskError flushing data to persistent storage (fsync)Error calling fsync on a directoryError attempting to truncate fileError invoking fstat to get file metadataI/O error within xUnlock of a VFS objectI/O error within xLock of a VFS object (trying to obtain a re"
+      },
+      {
+        "address": "0x122e48",
+        "references": [
+          {
+            "from": "0x46422a",
+            "function": "sub_463bf9"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Keyword empty or longer than 79 bytes."
+      },
+      {
+        "address": "0x122f5d",
+        "references": [
+          {
+            "from": "0x463f0f",
+            "function": "sub_463bf9"
+          },
+          {
+            "from": "0x463f10",
+            "function": "sub_463bf9"
+          }
+        ],
+        "section": ".rodata",
+        "text": "fdAT chunk shorter than 4 bytes"
+      },
+      {
+        "address": "0x123b01",
+        "references": [
+          {
+            "from": "0x4a4ab8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "chunk trailers bytes over limitInvalid chunk end LFInvalid chunk body CRInvalid chunk body LFInvalid chunk size LFtrailers_buf is NoneInvalid chunk size linear white spaceinvalid chunk extension contains newlinechunk extensions over limitchunk trailers count overflow"
+      },
+      {
+        "address": "0x1325b2",
+        "references": [
+          {
+            "from": "0x432160",
+            "function": "sub_43200c"
+          },
+          {
+            "from": "0x43d370",
+            "function": "sub_43d20d"
+          }
+        ],
+        "section": ".rodata",
+        "text": "retry-after"
+      },
+      {
+        "address": "0x132666",
+        "references": [
+          {
+            "from": "0x43203f",
+            "function": "sub_43200c"
+          },
+          {
+            "from": "0x43d24f",
+            "function": "sub_43d20d"
+          }
+        ],
+        "section": ".rodata",
+        "text": "user-agent"
+      },
+      {
+        "address": "0x132a3d",
+        "references": [
+          {
+            "from": "0x4c4825",
+            "function": "sub_4c47ed"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Limitthere are extra bytes after body has been decompressedtoo many redirects"
+      },
+      {
+        "address": "0x132d4f",
+        "references": [
+          {
+            "from": "0x4bb695",
+            "function": "sub_4b7ae1"
+          }
+        ],
+        "section": ".rodata",
+        "text": "cannot poll Select twiceEndEntityChainPending error polled more than onceNotEofIncompleteBodyAllowcannot clone `Sender` -- too many outstanding sendersConnectionRefusedConnectionResetHostUnreachableNetworkUnreachableConnectionAbortedNotConnectedAddrInUseNetworkDownBrokenPipeAlreadyExistsWouldBlockNotADirectoryIsADirectoryDirectoryNotEmptyReadOnlyFilesystemFilesystemLoopStaleNetworkFileHandleInvalidInputInvalidDataWriteZeroStorageFullNotSeekableQuotaExceededFileTooLargeResourceBusyExecutableFileBusyCrossesDevicesTooManyLinksInvalidFilenameArgumentListTooLongInterruptedUnexpectedEofInProgressUncategorizedEnforceIgnoreNoVerifierIgnoreHostnamesignature_algorithmsPoolDisabledCheckoutNoLongerWantedCheckedOutClosedValue"
+      },
+      {
+        "address": "0x133021",
+        "references": [
+          {
+            "from": "0x4afd4e",
+            "function": "sub_4acf4b"
+          }
+        ],
+        "section": ".rodata",
+        "text": "bytes remaining on stream010\r"
+      },
+      {
+        "address": "0x133430",
+        "references": [
+          {
+            "from": "0x4d7121",
+            "function": "sub_4d70d3"
+          }
+        ],
+        "section": ".rodata",
+        "text": "BitLengthCould not ensure safe initialization of SQLite.\nTo fix this, either:\n* Upgrade SQLite to at least version 3.7.0\n* Ensure that SQLite has been initialized in Multi-thread or Serialized mode and call\nrusqlite::bypass_sqlite_initialization() prior to your first connection attempt.unexpected SQLITE_TEXT column type with NULL dataunexpected negative return from sqlite3_column_bytesunexpected SQLITE_BLOB column type with NULL datainternal error: entered unreachable code: sqlite3_column_type returned invalid value"
+      },
+      {
+        "address": "0x13386d",
+        "references": [
+          {
+            "from": "0x4fc27a",
+            "function": "sub_4fb5c7"
+          }
+        ],
+        "section": ".rodata",
+        "text": "HelloRetryRequestExtensionsCertificateRequestExtensionsNewSessionTicketExtensions0"
+      },
+      {
+        "address": "0x133c70",
+        "references": [],
+        "section": ".rodata",
+        "text": "tls13 expand type parameter T is too largesample of invalid lengthexporting too muchExpected transcriptNo kx groups configuredread_bytes"
+      },
+      {
+        "address": "0x133f36",
+        "references": [
+          {
+            "from": "0x4e989d",
+            "function": "sub_4e974f"
+          }
+        ],
+        "section": ".rodata",
+        "text": "HelloRetryRequest"
+      },
+      {
+        "address": "0x134dd1",
+        "references": [
+          {
+            "from": "0x4e7fad",
+            "function": "sub_4e7d60"
+          }
+        ],
+        "section": ".rodata",
+        "text": "UserCanceled"
+      },
+      {
+        "address": "0x135219",
+        "references": [
+          {
+            "from": "0x4e80ce",
+            "function": "sub_4e8020"
+          }
+        ],
+        "section": ".rodata",
+        "text": "ServerSentHelloRetryRequestWithUnknownExtension"
+      },
+      {
+        "address": "0x135a02",
+        "references": [
+          {
+            "from": "0x4ead6e",
+            "function": "sub_4eab94"
+          }
+        ],
+        "section": ".rodata",
+        "text": "failed to get random bytes"
+      },
+      {
+        "address": "0x135cfa",
+        "references": [
+          {
+            "from": "0x3d3627",
+            "function": "sub_3d35dc"
+          }
+        ],
+        "section": ".rodata",
+        "text": "GeneralFailedToGetCurrentTimeFailedToGetRandomBytesHandshakeNotCompletePeerSentOversizedRecordBadMaxFragmentSizeserial_numberrevocation_datereason_codeinvalidity_dateKeyCompromiseCaCompromiseAffiliationChangedSupersededCessationOfOperationCertificateHoldRemoveFromCrlPrivilegeWithdrawnAaCompromise"
+      },
+      {
+        "address": "0x136001",
+        "references": [
+          {
+            "from": "0x4e96ab",
+            "function": "sub_4e9274"
+          }
+        ],
+        "section": ".rodata",
+        "text": "UnknownHelloRetryRequestExtension"
+      },
+      {
+        "address": "0x136022",
+        "references": [
+          {
+            "from": "0x4e92ca",
+            "function": "sub_4e9274"
+          }
+        ],
+        "section": ".rodata",
+        "text": "UnknownCertificateExtensionReadyAttemptedDowngradeToTls12WhenTls13IsSupportedBadCertChainExtensionsCipherSuiteDifferedOnRetryDisallowedEncryptedExtensionDuplicateClientHelloExtensionsDuplicateEncryptedExtensionsDuplicateHelloRetryRequestExtensionsDuplicateNewSessionTicketExtensionsDuplicateServerHelloExtensionsDuplicateServerNameTypesEarlyDataAttemptedInSecondClientHelloEarlyDataExtensionWithoutResumptionEarlyDataOfferedWithVariedCipherSuiteEchAcceptanceVariedAfterRetryHandshakeHashVariedAfterRetryIllegalHelloRetryRequestWithEmptyCookieIllegalHelloRetryRequestWithNoChangesIllegalHelloRetryRequestWithOfferedGroupIllegalHelloRetryRequestWithUnofferedCipherSuiteIllegalHelloRetryRequestWithUnofferedNamedGroupIllegalHelloRetryRequestWithUnsupportedVersionIllegalHelloRetryRequestWithWrongSessionIdIllegalHelloRetryRequestWithInvalidEchIllegalTlsInnerPlaintextIncorrectBinderInvalidCertCompressionInvalidMaxEarlyDataSizeInvalidKeyShareKeyEpochWithPendingFragmentKeyUpdateReceivedInQuicConnectionMessageInterleavedWithHandshakeMessageMissingBinderInPskExtensionMissingKeyShareMissingPskExtensionInSecondClientHelloMissingPskModesExtensionMissingQuicTransportParametersOfferedDuplicateCertificateCompressionsOfferedDuplicateKeySharesOfferedEarlyDataWithOldProtocolVersionOfferedEmptyApplicationProtocolOfferedIncorrectCompressionsPskExtensionMustBeLastPskExtensionWithMismatchedIdsAndBindersRejectedEarlyDataInterleavedWithHandshakeMessageResumptionOfferedWithVariedCipherSuiteResumptionOfferedWithVariedEmsResumptionOfferedWithIncompatibleCipherSuiteSelectedDifferentCipherSuiteAfterRetrySelectedInvalidPskSelectedTls12UsingTls13VersionExtensionSelectedUnofferedApplicationProtocolSelectedUnofferedCipherSuiteSelectedUnofferedCompressionSelectedUnofferedKxGroupSelectedUnofferedPskSelectedUnusableCipherSuiteForVersionServerEchoedCompatibilitySessionIdServerHelloMustOfferUncompressedEcPointsServerNameDifferedOnRetrySignedKxWithWrongAlgorithmSignedHandshakeWithUnadvertisedSigSchemeTooManyEmptyFragmentsTooManyKeyUpdateRequestsTooManyRenegotiationRequestsTooManyWarningAlertsReceivedTooMuchEarlyDataReceivedUnexpectedCleartextExtensionUnsolicitedCertExtensionUnsolicitedEncryptedExtensionUnsolicitedSctListUnsolicitedServerHelloExtensionWrongGroupForKeyShareUnsolicitedEchExtensioninternal error: entered unreachable code: only called if `hybrid_component()` implementedCERTIFICATEPUBLIC KEYRSA PRIVATE KEYPRIVATE KEYEC PRIVATE KEYCERTIFICATE REQUESTECHCONFIG"
+      },
+      {
+        "address": "0x138b3d",
+        "references": [
+          {
+            "from": "0x5b36ce",
+            "function": "sub_5b2760"
+          }
+        ],
+        "section": ".rodata",
+        "text": "fatal runtime error: assertion failed: output.write(&bytes).is_ok(), aborting\n"
+      },
+      {
+        "address": "0x139172",
+        "references": [
+          {
+            "from": "0x587479",
+            "function": "sub_58385c"
+          },
+          {
+            "from": "0x58986b",
+            "function": "sub_589820"
+          }
+        ],
+        "section": ".rodata",
+        "text": "/usr/lib/debugpath must be shorter than SUN_LENpaths must not contain interior null bytes"
+      }
+    ],
+    "total": 99
+  },
+  "summary": "99 strings match \"retry|retries|attempt[^ ]|backoff|Downloading|Installing|Updating|Starting|Checking|Launching|Cancel|progress|Failed to download|Retry|status code|User-Agent|timeout_ms|_ms$|bytes\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 80,
+    "total": 99,
+    "next_offset": 80
+  },
+  "locations": [],
+  "links": []
+}

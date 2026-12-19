@@ -1,0 +1,17 @@
+{
+  "id": "unk_1c024cc210e88217",
+  "revision": 2,
+  "question": "What resolutions, frame rates and bitrates does the original offer for screen sharing, and how are chat attachments limited?",
+  "severity": "medium",
+  "domain": "streaming",
+  "status": "blocked",
+  "probes": [
+    "Obtain the full client (downloaded by the updater) and inspect its app.asar with js_app_map",
+    "Search the client's JS for 'resolution' / 'framerate' / upload size limits"
+  ],
+  "evidence_for": [],
+  "evidence_against": [
+    "ev_fc3fb315140fe0f6659342f0f8037cb5a7d6d9d7b57966c35e0f0a4e5aeab4c8"
+  ],
+  "resolution": "Can't be settled from this package: it only holds the updater, which downloads the real client at run time. Instead the rebuild uses estimated tiers (480p/720p/1080p/1440p/Source, 15/30/60 fps, 1–30 Mbps, 500 MB host file limit), all marked estimated in app/MECHANICS.md and app/mechanics.json. Settling it needs the full client (its app.asar) to inspect."
+}

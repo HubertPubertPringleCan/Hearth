@@ -1,0 +1,1279 @@
+//! Screen sharing: picking a screen through the desktop's screen-cast portal, encoding it to
+//! H.264 with the lightest encoder this computer has (graphics card first), and decoding the
+//! streams other people share. Media work runs in small GStreamer helper processes so the
+//! app itself stays responsive and a crash in a driver never takes the window down.
+
+use crate::proto::*;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------- quality settings
+
+/// Seconds between key frames (a viewer can always start within this time).
+pub const KEYFRAME_SECONDS: u32 = 2;
+/// Minimum picture refresh on a still screen, in milliseconds.
+pub const STILL_REFRESH_MS: u32 = 250;
+/// A sender whose own upload backlog passes this skips to the next key frame.
+const SEND_BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
+/// Still pictures per second for web viewers.
+pub const JPEG_FPS: u32 = 12;
+/// JPEG quality for web viewers (0-100).
+pub const JPEG_QUALITY: u32 = 70;
+/// A pipeline that quits sooner than this after starting counts as failing to start.
+const EARLY_EXIT: Duration = Duration::from_secs(3);
+/// How long the desktop's screen picker may stay open.
+const PICKER_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub const RESOLUTIONS: [(u32, &str); 5] =
+    [(480, "480p"), (720, "720p"), (1080, "1080p"), (1440, "1440p"), (0, "Source (full)")];
+/// Picture rates to choose from. A screen can't give more pictures than its refresh rate.
+pub const FRAME_RATES: [u32; 6] = [15, 30, 60, 120, 144, 240];
+pub const BITRATE_MIN: u32 = 1000;
+pub const BITRATE_MAX: u32 = 30000;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Quality {
+    /// Output height in pixels; 0 keeps the screen's own size.
+    pub height: u32,
+    pub fps: u32,
+    /// Video bitrate in kilobits per second.
+    pub kbps: u32,
+    /// "auto", "nvenc", "vaapi" or "x264".
+    pub encoder: String,
+}
+
+impl Default for Quality {
+    fn default() -> Self {
+        PRESETS[2].1.clone_quality()
+    }
+}
+
+pub struct Preset {
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+}
+
+impl Preset {
+    pub fn clone_quality(&self) -> Quality {
+        Quality { height: self.height, fps: self.fps, kbps: self.kbps, encoder: "auto".into() }
+    }
+}
+
+pub const PRESETS: [(&str, Preset); 5] = [
+    ("Light", Preset { height: 720, fps: 30, kbps: 2500 }),
+    ("Smooth", Preset { height: 720, fps: 60, kbps: 4500 }),
+    ("Balanced", Preset { height: 1080, fps: 60, kbps: 8000 }),
+    ("Crisp", Preset { height: 1440, fps: 60, kbps: 14000 }),
+    ("Source", Preset { height: 0, fps: 60, kbps: 20000 }),
+];
+
+/// Size of the shared picture for a screen of `src` pixels at the chosen height.
+/// Never scales up; keeps the screen's shape; sizes are even (the encoders need that).
+pub fn output_size(src: (u32, u32), target_height: u32) -> (u32, u32) {
+    let (sw, sh) = (src.0.max(2), src.1.max(2));
+    let (w, h) = if target_height == 0 || sh <= target_height {
+        (sw, sh)
+    } else {
+        let h = target_height;
+        let w = ((sw as u64 * h as u64 + sh as u64 / 2) / sh as u64) as u32;
+        (w, h)
+    };
+    (w & !1, h & !1)
+}
+
+// ---------------------------------------------------------------- GStreamer helpers
+
+fn host_gst_works() -> bool {
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| {
+        Command::new("flatpak-spawn")
+            .args(["--host", "gst-launch-1.0", "--version"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
+}
+
+/// True when sound must be played and recorded through the host system: some sandboxes
+/// (like the one Craft Anything runs apps in) have no connection to the sound server.
+pub fn sound_needs_host() -> bool {
+    static NEED: OnceLock<bool> = OnceLock::new();
+    *NEED.get_or_init(|| {
+        if !std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("PULSE_SERVER").is_some() {
+            return false;
+        }
+        let run = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run/user/1000".into());
+        let local = std::path::Path::new(&run).join("pulse/native").exists();
+        !local && host_gst_works()
+    })
+}
+
+/// Screen capture switches to the host system if it fails inside the sandbox.
+static CAPTURE_ON_HOST: AtomicBool = AtomicBool::new(false);
+
+/// How to start GStreamer: directly, or through the host system from inside a sandbox.
+fn gst_tool(tool: &str, forward_fd3: bool, on_host: bool) -> Option<Vec<String>> {
+    static FOUND: OnceLock<Option<bool>> = OnceLock::new();
+    let direct = *FOUND.get_or_init(|| {
+        if Command::new("gst-launch-1.0").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok() {
+            Some(true)
+        } else if host_gst_works() {
+            Some(false)
+        } else {
+            None
+        }
+    });
+    if direct? && !on_host {
+        return Some(vec![tool.to_string()]);
+    }
+    if !host_gst_works() {
+        return None;
+    }
+    let mut v = vec!["flatpak-spawn".to_string(), "--host".into()];
+    if forward_fd3 {
+        v.push("--forward-fd=3".into());
+    }
+    v.push(tool.into());
+    Some(v)
+}
+
+pub fn gstreamer_available() -> bool {
+    gst_tool("gst-launch-1.0", false, false).is_some()
+}
+
+/// Start `gst-launch-1.0 -q <pipeline>`, optionally handing it a file descriptor as fd 3.
+fn spawn_pipeline(pipeline: &str, fd3: Option<&OwnedFd>, stdin: bool, stdout: bool) -> std::io::Result<Child> {
+    spawn_pipeline_ex(pipeline, fd3, stdin, stdout, None, false)
+}
+
+fn spawn_pipeline_logged(
+    pipeline: &str,
+    fd3: Option<&OwnedFd>,
+    stdin: bool,
+    stdout: bool,
+    log: Option<&std::path::Path>,
+) -> std::io::Result<Child> {
+    spawn_pipeline_ex(pipeline, fd3, stdin, stdout, log, fd3.is_some() && CAPTURE_ON_HOST.load(Ordering::Relaxed))
+}
+
+/// Sound pipelines go through the host system when the sandbox has no sound.
+fn spawn_sound(pipeline: &str, stdin: bool, stdout: bool, name: &str) -> std::io::Result<Child> {
+    let dir = crate::settings::config_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let log = dir.join(format!("sound-{name}.log"));
+    spawn_pipeline_ex(pipeline, None, stdin, stdout, Some(&log), sound_needs_host())
+}
+
+/// Why a sound helper stopped (the last error it printed), if anything.
+pub fn sound_error(name: &str) -> Option<String> {
+    last_log_line(&crate::settings::config_dir().join(format!("sound-{name}.log")))
+}
+
+fn spawn_pipeline_ex(
+    pipeline: &str,
+    fd3: Option<&OwnedFd>,
+    stdin: bool,
+    stdout: bool,
+    log: Option<&std::path::Path>,
+    on_host: bool,
+) -> std::io::Result<Child> {
+    let mut argv = gst_tool("gst-launch-1.0", fd3.is_some(), on_host)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "GStreamer is not installed"))?;
+    let mut cmd = Command::new(argv.remove(0));
+    cmd.args(argv).arg("-q").args(pipeline.split_whitespace());
+    cmd.stdin(if stdin { Stdio::piped() } else { Stdio::null() });
+    cmd.stdout(if stdout { Stdio::piped() } else { Stdio::null() });
+    match log.and_then(|p| std::fs::File::create(p).ok()) {
+        Some(f) => cmd.stderr(f),
+        None => cmd.stderr(Stdio::null()),
+    };
+    if let Some(fd) = fd3 {
+        let raw = fd.as_raw_fd();
+        unsafe {
+            cmd.pre_exec(move || {
+                if raw == 3 {
+                    // Already in place: just make sure it survives the exec.
+                    let flags = libc::fcntl(3, libc::F_GETFD);
+                    libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+                } else if libc::dup2(raw, 3) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    cmd.spawn()
+}
+
+pub fn last_log_line(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines()
+        .rev()
+        .find(|l| l.contains("ERROR") || l.contains("error") || l.contains("WARNING"))
+        .or_else(|| text.lines().rev().find(|l| !l.trim().is_empty()))
+        .map(|l| l.trim().chars().take(240).collect())
+}
+
+fn element_works(test_pipeline: &str) -> bool {
+    match spawn_pipeline(test_pipeline, None, false, false) {
+        Ok(mut child) => {
+            let start = Instant::now();
+            loop {
+                match child.try_wait() {
+                    Ok(Some(st)) => return st.success(),
+                    Ok(None) if start.elapsed() < Duration::from_secs(8) => std::thread::sleep(Duration::from_millis(30)),
+                    _ => {
+                        let _ = child.kill();
+                        return false;
+                    }
+                }
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EncoderKind {
+    /// NVIDIA encoder, with shrinking and colour work done on the graphics card (OpenGL).
+    NvencGl,
+    Nvenc,
+    Vaapi,
+    X264,
+}
+
+impl EncoderKind {
+    pub fn id(&self) -> &'static str {
+        match self {
+            EncoderKind::NvencGl => "nvenc-gl",
+            EncoderKind::Nvenc => "nvenc",
+            EncoderKind::Vaapi => "vaapi",
+            EncoderKind::X264 => "x264",
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            EncoderKind::NvencGl => "NVIDIA graphics card, all on the card (fastest, lightest)",
+            EncoderKind::Nvenc => "NVIDIA graphics card, shrinking on the processor",
+            EncoderKind::Vaapi => "Built-in AMD/Intel graphics (lightest on the processor)",
+            EncoderKind::X264 => "Processor only (works everywhere, heavier)",
+        }
+    }
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "nvenc-gl" => Some(EncoderKind::NvencGl),
+            "nvenc" => Some(EncoderKind::Nvenc),
+            "vaapi" => Some(EncoderKind::Vaapi),
+            "x264" => Some(EncoderKind::X264),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Capabilities {
+    pub gstreamer: bool,
+    pub portal_capture: bool,
+    pub encoders: Vec<EncoderKind>,
+    pub decoders: Vec<&'static str>,
+}
+
+/// Finds (once, in the background) which encoders and decoders really work here.
+pub fn capabilities() -> Option<Capabilities> {
+    static CAPS: OnceLock<Mutex<Option<Capabilities>>> = OnceLock::new();
+    let cell = CAPS.get_or_init(|| {
+        std::thread::spawn(|| {
+            let caps = probe_capabilities();
+            *CAPS.get().unwrap().lock().unwrap() = Some(caps);
+        });
+        Mutex::new(None)
+    });
+    cell.lock().unwrap().clone()
+}
+
+fn probe_capabilities() -> Capabilities {
+    let mut caps = Capabilities { gstreamer: gstreamer_available(), ..Default::default() };
+    if !caps.gstreamer {
+        return caps;
+    }
+    // Every check runs at the same time so the answer is ready in about a second.
+    let src = "videotestsrc num-buffers=3 ! video/x-raw,width=320,height=240,framerate=30/1";
+    let enc_tests = [
+        (
+            EncoderKind::NvencGl,
+            format!("{src} ! glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width=160,height=120 ! nvh264enc ! video/x-h264,profile=high ! fakesink"),
+        ),
+        (EncoderKind::Nvenc, format!("{src} ! videoconvert ! video/x-raw,format=BGRx ! nvh264enc ! video/x-h264,profile=high ! fakesink")),
+        (
+            EncoderKind::Vaapi,
+            format!("{src} ! videoconvert ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc ! video/x-h264,profile=high ! fakesink"),
+        ),
+        (EncoderKind::X264, format!("{src} ! videoconvert ! video/x-raw,format=NV12 ! x264enc ! video/x-h264,profile=high ! fakesink")),
+    ];
+    // Decoders are checked against a stream made by any working encoder.
+    let sources = [
+        "videoconvert ! video/x-raw,format=NV12 ! x264enc",
+        "videoconvert ! video/x-raw,format=BGRx ! nvh264enc",
+        "videoconvert ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12 ! vah264enc",
+    ];
+    let enc_handles: Vec<_> = enc_tests
+        .into_iter()
+        .map(|(kind, pipe)| std::thread::spawn(move || (kind, element_works(&pipe))))
+        .collect();
+    let dec_handles: Vec<_> = ["nvh264dec", "vah264dec", "avdec_h264"]
+        .into_iter()
+        .map(|dec| {
+            std::thread::spawn(move || {
+                let ok = sources.iter().any(|enc| {
+                    element_works(&format!(
+                        "videotestsrc num-buffers=3 ! video/x-raw,width=320,height=240 ! {enc} ! video/x-h264,profile=high ! h264parse ! {dec} ! videoconvert ! video/x-raw,format=RGBA ! fakesink"
+                    ))
+                });
+                (dec, ok)
+            })
+        })
+        .collect();
+    for h in enc_handles {
+        if let Ok((kind, true)) = h.join() {
+            caps.encoders.push(kind);
+        }
+    }
+    for h in dec_handles {
+        if let Ok((dec, true)) = h.join() {
+            caps.decoders.push(dec);
+        }
+    }
+    caps.portal_capture = true;
+    caps
+}
+
+/// Processor threads for picture conversion.
+fn threads() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 16)
+}
+
+fn encoder_part(kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
+    #[allow(non_snake_case)]
+    let THREADS = threads();
+    let gop = q.fps.max(1) * KEYFRAME_SECONDS;
+    let kbps = q.kbps.clamp(BITRATE_MIN, BITRATE_MAX);
+    match kind {
+        // The screen picture goes straight to the graphics card (no copy when the desktop hands
+        // it over in graphics memory), is shrunk there, and is encoded there.
+        EncoderKind::NvencGl => format!(
+            "glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width={w},height={h} \
+             ! nvh264enc bitrate={kbps} rc-mode=cbr gop-size={gop} bframes=0 zerolatency=true"
+        ),
+        // Measured at 4K: one combined step on every processor core is faster than two.
+        EncoderKind::Nvenc => format!(
+            "videoconvertscale n-threads={THREADS} ! video/x-raw,format=BGRx,width={w},height={h},pixel-aspect-ratio=1/1 \
+             ! nvh264enc bitrate={kbps} rc-mode=cbr gop-size={gop} bframes=0 zerolatency=true"
+        ),
+        // Scaling and colour conversion happen on the graphics chip.
+        EncoderKind::Vaapi => format!(
+            "videoconvert n-threads=4 ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={w},height={h} \
+             ! vah264enc bitrate={kbps} rate-control=cbr key-int-max={gop} b-frames=0 target-usage=6"
+        ),
+        EncoderKind::X264 => format!(
+            "videoconvertscale n-threads={THREADS} ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1 \
+             ! x264enc bitrate={kbps} speed-preset=veryfast tune=zerolatency key-int-max={gop} bframes=0 threads=0"
+        ),
+    }
+}
+
+/// Which PipeWire stream to read: by serial when the desktop gives one, else by node id.
+fn pw_target(node: u32, serial: Option<u64>) -> String {
+    match serial {
+        Some(s) => format!("target-object={s}"),
+        None => format!("path={node}"),
+    }
+}
+
+fn sender_pipeline(target: &str, kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
+    format!(
+        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time={STILL_REFRESH_MS} \
+         ! videorate max-rate={fps} ! queue max-size-buffers=2 leaky=downstream \
+         ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 \
+         ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
+        fps = q.fps.max(1),
+        enc = encoder_part(kind, w, h, q),
+    )
+}
+
+/// A moving test picture, encoded like a real screen share (used by the test person).
+pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality) -> std::io::Result<Child> {
+    let (w, h) = (1280, 720);
+    let pipe = format!(
+        "videotestsrc is-live=true pattern=smpte ! video/x-raw,width={w},height={h},framerate={fps}/1 ! timeoverlay halignment=center valignment=center \
+         ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
+        fps = q.fps.max(1),
+        enc = encoder_part(kind, w, h, q),
+    );
+    spawn_pipeline(&pipe, None, false, true)
+}
+
+/// Still pictures for web viewers: small and cheap (720p at most, 12 per second).
+fn jpeg_pipeline(target: &str, src: (u32, u32)) -> String {
+    let (w, h) = output_size(src, 720);
+    format!(
+        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time=500 ! videorate max-rate={JPEG_FPS} \
+         ! queue max-size-buffers=1 leaky=downstream ! videoconvert n-threads=2 ! videoscale n-threads=2 \
+         ! video/x-raw,width={w},height={h},pixel-aspect-ratio=1/1 ! jpegenc quality={JPEG_QUALITY} ! fdsink fd=1 sync=false"
+    )
+}
+
+/// Encoders to try, best first, starting with the chosen one.
+fn encoder_order(q: &Quality, caps: &Capabilities) -> Vec<EncoderKind> {
+    let mut order = Vec::new();
+    if let Some(k) = EncoderKind::from_id(&q.encoder).filter(|k| caps.encoders.contains(k)) {
+        order.push(k);
+    }
+    for k in &caps.encoders {
+        if !order.contains(k) {
+            order.push(k.clone());
+        }
+    }
+    order
+}
+
+pub fn pick_encoder(q: &Quality, caps: &Capabilities) -> Option<EncoderKind> {
+    if let Some(k) = EncoderKind::from_id(&q.encoder) {
+        if caps.encoders.contains(&k) {
+            return Some(k);
+        }
+    }
+    caps.encoders.first().cloned()
+}
+
+// ---------------------------------------------------------------- H.264 chunking
+
+/// Splits the encoder's byte stream into whole pictures and marks the ones a viewer can start from.
+#[derive(Default)]
+pub struct NalChunker {
+    buf: Vec<u8>,
+    pending: Vec<u8>,
+    pending_key: bool,
+}
+
+fn find_start_codes(buf: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 <= buf.len() {
+        if buf[i + 2] > 1 {
+            i += 3;
+        } else if buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 1 {
+            out.push(i);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+impl NalChunker {
+    pub fn feed(&mut self, data: &[u8], out: &mut impl FnMut(bool, Vec<u8>)) {
+        self.buf.extend_from_slice(data);
+        let starts = find_start_codes(&self.buf);
+        if starts.len() < 2 {
+            return;
+        }
+        for pair in starts.windows(2) {
+            let nal = &self.buf[pair[0]..pair[1]];
+            let kind = nal.get(3).map(|b| b & 0x1f).unwrap_or(0);
+            if (kind == 7 || kind == 9) && !self.pending.is_empty() {
+                out(self.pending_key, std::mem::take(&mut self.pending));
+                self.pending_key = false;
+            }
+            if kind == 7 {
+                self.pending_key = true;
+            }
+            self.pending.extend_from_slice(nal);
+            if kind == 1 || kind == 5 {
+                out(self.pending_key, std::mem::take(&mut self.pending));
+                self.pending_key = false;
+            }
+        }
+        let last = *starts.last().unwrap();
+        self.buf.drain(..last);
+    }
+}
+
+// ---------------------------------------------------------------- sharing my screen
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SharePhase {
+    Picking,
+    Live,
+    Ended(Option<String>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ShareStatus {
+    pub phase: SharePhase,
+    pub info: Option<StreamInfo>,
+    pub source: (u32, u32),
+    pub kbps_out: f32,
+    /// Pictures per second the screen gave and the encoder made.
+    pub fps_captured: f32,
+    /// Pictures per second actually sent (fewer when the connection can't keep up).
+    pub fps_sent: f32,
+    /// Pictures left out because the connection couldn't keep up (since the start).
+    pub skipped: u64,
+    /// The desktop reused the screen picked last time instead of showing the picker.
+    pub reused_screen: bool,
+    pub restore_token: Option<String>,
+    pub web_pictures: bool,
+    pub note: Option<String>,
+}
+
+pub enum ShareCmd {
+    Apply(Quality),
+    Stop,
+}
+
+pub struct ShareHandle {
+    cmd: Sender<ShareCmd>,
+    pub status: Arc<Mutex<ShareStatus>>,
+}
+
+impl ShareHandle {
+    pub fn apply(&self, q: Quality) {
+        let _ = self.cmd.send(ShareCmd::Apply(q));
+    }
+    pub fn stop(&self) {
+        let _ = self.cmd.send(ShareCmd::Stop);
+    }
+    pub fn phase(&self) -> SharePhase {
+        self.status.lock().unwrap().phase.clone()
+    }
+}
+
+impl Drop for ShareHandle {
+    fn drop(&mut self) {
+        let _ = self.cmd.send(ShareCmd::Stop);
+    }
+}
+
+/// Called with each finished picture (for the optional self-preview).
+pub type PreviewSink = Arc<dyn Fn(bool, &[u8]) + Send + Sync>;
+
+pub struct ShareOptions {
+    pub quality: Quality,
+    pub restore_token: Option<String>,
+    pub remember: bool,
+    pub sound: bool,
+    pub preview: Option<PreviewSink>,
+    /// How many web viewers watch (set by the connection when the host says).
+    pub web_viewers: Arc<std::sync::atomic::AtomicU32>,
+}
+
+pub fn start_share(outbox: Arc<Outbox>, opts: ShareOptions, ctx: egui::Context) -> ShareHandle {
+    let (tx, rx) = mpsc::channel();
+    let status = Arc::new(Mutex::new(ShareStatus {
+        phase: SharePhase::Picking,
+        info: None,
+        source: (0, 0),
+        kbps_out: 0.0,
+        fps_captured: 0.0,
+        fps_sent: 0.0,
+        skipped: 0,
+        reused_screen: false,
+        restore_token: None,
+        web_pictures: false,
+        note: None,
+    }));
+    let st = status.clone();
+    std::thread::spawn(move || {
+        let result = share_thread(outbox.clone(), opts, rx, st.clone(), ctx.clone());
+        outbox.send(&C2S::StopStream);
+        if let Err(e) = &result {
+            crate::settings::log_line(&format!("screen share: {e}"));
+        }
+        st.lock().unwrap().phase = SharePhase::Ended(result.err());
+        ctx.request_repaint();
+    });
+    ShareHandle { cmd: tx, status }
+}
+
+struct Portal {
+    proxy: ashpd::desktop::screencast::Screencast,
+    session: ashpd::desktop::Session<ashpd::desktop::screencast::Screencast>,
+}
+
+struct Picked {
+    portal: Portal,
+    node: u32,
+    serial: Option<u64>,
+    source: (u32, u32),
+    token: Option<String>,
+}
+
+async fn pick_screen(restore_token: Option<&str>, remember: bool) -> Result<Picked, String> {
+    use ashpd::desktop::screencast::*;
+    use ashpd::desktop::PersistMode;
+    let proxy = Screencast::new().await.map_err(|e| format!("Screen sharing isn't available on this desktop: {e}"))?;
+    let session = proxy.create_session(Default::default()).await.map_err(|e| format!("Couldn't start screen sharing: {e}"))?;
+    let mut opts = SelectSourcesOptions::default()
+        .set_cursor_mode(CursorMode::EMBEDDED)
+        .set_sources(SourceType::MONITOR | SourceType::WINDOW)
+        .set_multiple(false);
+    if remember {
+        opts = opts.set_persist_mode(PersistMode::ExplicitlyRevoked);
+        if let Some(t) = restore_token {
+            opts = opts.set_restore_token(t);
+        }
+    }
+    proxy
+        .select_sources(&session, opts)
+        .await
+        .map_err(|e| format!("Couldn't open the screen picker: {e}"))?
+        .response()
+        .map_err(|e| format!("The screen picker refused: {e}"))?;
+    let streams = proxy
+        .start(&session, None, Default::default())
+        .await
+        .map_err(|e| format!("Couldn't open the screen picker: {e}"))?
+        .response()
+        .map_err(|_| "Screen sharing was cancelled.".to_string())?;
+    let stream = streams.streams().first().ok_or("No screen was chosen.")?;
+    let node = stream.pipe_wire_node_id();
+    let serial = stream.pipewire_serial();
+    let source = stream.size().map(|(w, h)| (w.max(2) as u32, h.max(2) as u32)).unwrap_or((1920, 1080));
+    let token = streams.restore_token().map(|s| s.to_string());
+    Ok(Picked { portal: Portal { proxy, session }, node, serial, source, token })
+}
+
+fn share_thread(
+    outbox: Arc<Outbox>,
+    opts: ShareOptions,
+    rx: Receiver<ShareCmd>,
+    status: Arc<Mutex<ShareStatus>>,
+    ctx: egui::Context,
+) -> Result<(), String> {
+    let mut quality = opts.quality.clone();
+    let caps = loop {
+        if let Some(c) = capabilities() {
+            break c;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if !caps.gstreamer {
+        return Err("Screen sharing needs GStreamer, which isn't installed on this computer.".into());
+    }
+    if caps.encoders.is_empty() {
+        return Err("No working video encoder was found on this computer.".into());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+
+    // Ask the desktop which screen or window to share (it shows its own picker). A remembered
+    // choice that no longer works is dropped and the picker is shown instead.
+    let pick = |token: Option<&str>| {
+        rt.block_on(async {
+            match tokio::time::timeout(PICKER_TIMEOUT, pick_screen(token, opts.remember)).await {
+                Ok(r) => r,
+                Err(_) => Err("No screen was picked in time. Press Share screen to try again.".to_string()),
+            }
+        })
+    };
+    let started_pick = Instant::now();
+    let (picked, reused) = match pick(opts.restore_token.as_deref()) {
+        Ok(p) => (p, opts.restore_token.is_some()),
+        Err(e) if opts.restore_token.is_some() && !e.contains("cancelled") => {
+            crate::settings::log_line(&format!("screen share: remembered screen no longer works ({e}); showing the picker"));
+            (pick(None)?, false)
+        }
+        Err(e) => return Err(e),
+    };
+    // A remembered choice comes back without any window at all, in well under a second.
+    let reused = reused && started_pick.elapsed() < Duration::from_secs(2);
+    crate::settings::log_line(&format!(
+        "screen share: {} ({}x{} screen, picker {})",
+        if reused { "reused the remembered screen" } else { "screen picked" },
+        picked.source.0,
+        picked.source.1,
+        if reused { "skipped because \"Remember which screen I pick\" is on" } else { "shown" }
+    ));
+    status.lock().unwrap().reused_screen = reused;
+    // Pressed Cancel while the picker was open.
+    if let Ok(ShareCmd::Stop) = rx.try_recv() {
+        let _ = rt.block_on(picked.portal.session.close());
+        return Ok(());
+    }
+    let target = pw_target(picked.node, picked.serial);
+    {
+        let mut s = status.lock().unwrap();
+        s.source = picked.source;
+        s.restore_token = if opts.remember { picked.token.clone() } else { None };
+    }
+    let log = crate::settings::config_dir().join("share-encoder.log");
+    let _sound = if opts.sound { crate::audio::StreamSound::start(outbox.clone()) } else { None };
+    let open_fd = || {
+        rt.block_on(picked.portal.proxy.open_pipe_wire_remote(&picked.portal.session, Default::default()))
+            .map_err(|e| format!("Could not open the screen picture: {e}"))
+    };
+
+    let sent = Arc::new(AtomicU64::new(0));
+    let pics = Arc::new(AtomicU64::new(0));
+    let sent_pics = Arc::new(AtomicU64::new(0));
+    let skipped = Arc::new(AtomicU64::new(0));
+    let mut skip_encoders: Vec<EncoderKind> = Vec::new();
+    let mut jpeg: Option<(Child, std::thread::JoinHandle<()>)> = None;
+    loop {
+        let order: Vec<EncoderKind> = encoder_order(&quality, &caps).into_iter().filter(|k| !skip_encoders.contains(k)).collect();
+        if order.is_empty() && !CAPTURE_ON_HOST.load(Ordering::Relaxed) && std::path::Path::new("/.flatpak-info").exists() && host_gst_works() {
+            // Capturing failed inside the sandbox: try again through the host system.
+            crate::settings::log_line(&format!("capture failed in the sandbox ({}); trying the host system", last_log_line(&log).unwrap_or_default()));
+            CAPTURE_ON_HOST.store(true, Ordering::Relaxed);
+            skip_encoders.clear();
+            status.lock().unwrap().note = Some("Trying another way to capture the screen…".into());
+            continue;
+        }
+        let kind = order.first().cloned().ok_or_else(|| {
+            format!(
+                "Every video encoder failed to start{}",
+                last_log_line(&log).map(|l| format!(": {l}")).unwrap_or_default()
+            )
+        })?;
+        let (w, h) = output_size(picked.source, quality.height);
+        let info = StreamInfo {
+            width: w,
+            height: h,
+            fps: quality.fps,
+            kbps: quality.kbps,
+            encoder: kind.id().into(),
+            audio: _sound.is_some(),
+        };
+        let fd = open_fd()?;
+        let mut child = spawn_pipeline_logged(&sender_pipeline(&target, &kind, w, h, &quality), Some(&fd), false, true, Some(&log))
+            .map_err(|e| format!("Could not start the video encoder: {e}"))?;
+        drop(fd);
+        let started = Instant::now();
+        crate::settings::log_line(&format!(
+            "screen share: encoder {} for {}x{} at up to {} fps, {} kbps",
+            kind.id(),
+            w,
+            h,
+            quality.fps,
+            quality.kbps
+        ));
+        outbox.send(&C2S::StartStream { info: info.clone() });
+        {
+            let mut s = status.lock().unwrap();
+            s.phase = SharePhase::Live;
+            s.info = Some(info);
+        }
+        ctx.request_repaint();
+
+        // Read the encoded pictures and send them to the host.
+        let mut stdout = child.stdout.take().unwrap();
+        unsafe {
+            libc::fcntl(stdout.as_raw_fd(), libc::F_SETPIPE_SZ, 1024 * 1024);
+        }
+        let ob = outbox.clone();
+        let sent2 = sent.clone();
+        let pv = opts.preview.clone();
+        let got_data = Arc::new(AtomicBool::new(false));
+        let got2 = got_data.clone();
+        let (pics2, sent_pics2, skipped2) = (pics.clone(), sent_pics.clone(), skipped.clone());
+        let reader = std::thread::spawn(move || {
+            let mut chunker = NalChunker::default();
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut skipping = false;
+            loop {
+                let n = match stdout.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                got2.store(true, Ordering::Relaxed);
+                chunker.feed(&buf[..n], &mut |key, data| {
+                    pics2.fetch_add(1, Ordering::Relaxed);
+                    if let Some(p) = pv.as_ref() {
+                        p(key, &data);
+                    }
+                    if skipping && !key {
+                        skipped2.fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    if ob.queued(Lane::Video) > SEND_BACKLOG_LIMIT {
+                        skipping = true;
+                        skipped2.fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    skipping = false;
+                    sent_pics2.fetch_add(1, Ordering::Relaxed);
+                    sent2.fetch_add(data.len() as u64, Ordering::Relaxed);
+                    let flags = if key { VIDEO_FLAG_KEY } else { 0 };
+                    ob.push(Lane::Video, encode_packet(KIND_VIDEO, &[&[flags], &data]));
+                });
+            }
+        });
+
+        let mut last = (Instant::now(), sent.load(Ordering::Relaxed));
+        let mut last_pics = (pics.load(Ordering::Relaxed), sent_pics.load(Ordering::Relaxed));
+        let mut last_log = Instant::now();
+        let next = loop {
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(cmd) => break Some(cmd),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break Some(ShareCmd::Stop),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if outbox.is_closed() {
+                break Some(ShareCmd::Stop);
+            }
+            if let Ok(Some(_)) = child.try_wait() {
+                break None;
+            }
+            // Still pictures for web viewers, only while someone in a browser watches.
+            let web = opts.web_viewers.load(Ordering::Relaxed) > 0;
+            if web && jpeg.is_none() {
+                if let Ok(fd) = open_fd() {
+                    if let Ok(mut c) = spawn_pipeline_logged(&jpeg_pipeline(&target, picked.source), Some(&fd), false, true, None) {
+                        let out = c.stdout.take().unwrap();
+                        let ob = outbox.clone();
+                        let h = std::thread::spawn(move || jpeg_reader(out, ob));
+                        jpeg = Some((c, h));
+                        status.lock().unwrap().web_pictures = true;
+                    }
+                }
+            } else if !web {
+                if let Some((mut c, h)) = jpeg.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                    let _ = h.join();
+                    status.lock().unwrap().web_pictures = false;
+                }
+            }
+            if last.0.elapsed() >= Duration::from_secs(1) {
+                let secs = last.0.elapsed().as_secs_f32();
+                let now = sent.load(Ordering::Relaxed);
+                let (p, sp) = (pics.load(Ordering::Relaxed), sent_pics.load(Ordering::Relaxed));
+                let kbps = (now - last.1) as f32 * 8.0 / 1000.0 / secs;
+                let (fc, fs) = ((p - last_pics.0) as f32 / secs, (sp - last_pics.1) as f32 / secs);
+                let sk = skipped.load(Ordering::Relaxed);
+                {
+                    let mut st = status.lock().unwrap();
+                    st.kbps_out = kbps;
+                    st.fps_captured = fc;
+                    st.fps_sent = fs;
+                    st.skipped = sk;
+                }
+                if last_log.elapsed() >= Duration::from_secs(10) {
+                    last_log = Instant::now();
+                    crate::settings::log_line(&format!(
+                        "share stats: screen gave {fc:.0} pictures/s (asked for up to {}), sent {fs:.0}/s, {sk} left out for a slow connection so far, {:.1} Mbps out, encoder {}",
+                        quality.fps,
+                        kbps / 1000.0,
+                        kind.id()
+                    ));
+                }
+                last = (Instant::now(), now);
+                last_pics = (p, sp);
+                ctx.request_repaint();
+            }
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = reader.join();
+        match next {
+            Some(ShareCmd::Apply(q)) => {
+                quality = q;
+                skip_encoders.clear();
+                continue;
+            }
+            None if started.elapsed() < EARLY_EXIT && !got_data.load(Ordering::Relaxed) => {
+                // This encoder couldn't handle the screen picture: try the next one.
+                let why = last_log_line(&log).unwrap_or_default();
+                crate::settings::log_line(&format!("encoder {} failed: {why}", kind.id()));
+                status.lock().unwrap().note = Some(format!("{} didn't work, trying another encoder…", kind.id()));
+                skip_encoders.push(kind);
+                continue;
+            }
+            other => {
+                if let Some((mut c, h)) = jpeg.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                    let _ = h.join();
+                }
+                let _ = rt.block_on(picked.portal.session.close());
+                return match other {
+                    None => Err(format!(
+                        "Screen sharing stopped{}",
+                        last_log_line(&log).map(|l| format!(": {l}")).unwrap_or_else(|| " (the screen picture ended).".into())
+                    )),
+                    _ => Ok(()),
+                };
+            }
+        }
+    }
+}
+
+/// Splits the JPEG encoder's output into whole pictures and sends them on.
+fn jpeg_reader(mut out: impl Read, outbox: Arc<Outbox>) {
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let n = match out.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        pending.extend_from_slice(&buf[..n]);
+        // Each picture ends with the end-of-image marker FF D9.
+        while let Some(end) = pending.windows(2).position(|w| w == [0xff, 0xd9]) {
+            let pic: Vec<u8> = pending.drain(..end + 2).collect();
+            if pic.starts_with(&[0xff, 0xd8]) && outbox.queued(Lane::Video) < SEND_BACKLOG_LIMIT {
+                outbox.push(Lane::Video, encode_packet(KIND_VIDEO_JPEG, &[&pic]));
+            }
+        }
+        if pending.len() > 8 * 1024 * 1024 {
+            pending.clear();
+        }
+    }
+}
+
+// ---------------------------------------------------------------- watching a stream
+
+pub struct VideoFrame {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub seq: u64,
+    pub fps: f32,
+    pub kbps_in: f32,
+    /// Pictures per second arriving from the network.
+    pub fps_received: f32,
+    /// Pictures skipped here because this computer couldn't keep up (since the start).
+    pub lost: u64,
+    times: VecDeque<Instant>,
+}
+
+pub struct VideoDecoder {
+    tx: SyncSender<Vec<u8>>,
+    need_key: AtomicBool,
+    child: Mutex<Child>,
+    pub frame: Arc<Mutex<VideoFrame>>,
+    pub alive: Arc<AtomicBool>,
+    pub width: u32,
+    pub height: u32,
+    #[allow(dead_code)]
+    pub decoder: &'static str,
+    bytes_in: Arc<AtomicU64>,
+    pics_in: Arc<AtomicU64>,
+    lost: Arc<AtomicU64>,
+    started: Instant,
+}
+
+impl VideoDecoder {
+    pub fn new(width: u32, height: u32, attempt: usize, ctx: egui::Context) -> Result<Self, String> {
+        let caps = capabilities().ok_or("Still checking this computer's video support")?;
+        let decs = if caps.decoders.is_empty() { vec!["avdec_h264"] } else { caps.decoders.clone() };
+        let decoder = decs[attempt.min(decs.len() - 1)];
+        let (w, h) = (width.max(2) & !1, height.max(2) & !1);
+        let pipeline = format!(
+            "fdsrc fd=0 blocksize=65536 ! h264parse ! {decoder} ! videoconvertscale n-threads={t} \
+             ! video/x-raw,format=RGBA,width={w},height={h},pixel-aspect-ratio=1/1 ! fdsink fd=1 sync=false",
+            t = threads()
+        );
+        let mut child = spawn_pipeline(&pipeline, None, true, true).map_err(|e| e.to_string())?;
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        // Pictures are big (8 MB at 1080p): a wider pipe means far fewer hand-offs.
+        unsafe {
+            libc::fcntl(stdout.as_raw_fd(), libc::F_SETPIPE_SZ, 1024 * 1024);
+            libc::fcntl(stdin.as_raw_fd(), libc::F_SETPIPE_SZ, 1024 * 1024);
+        }
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(240);
+        let alive = Arc::new(AtomicBool::new(true));
+        let frame = Arc::new(Mutex::new(VideoFrame {
+            rgba: Vec::new(),
+            width: w,
+            height: h,
+            seq: 0,
+            fps: 0.0,
+            kbps_in: 0.0,
+            fps_received: 0.0,
+            lost: 0,
+            times: VecDeque::new(),
+        }));
+        let bytes_in = Arc::new(AtomicU64::new(0));
+        let pics_in = Arc::new(AtomicU64::new(0));
+        let lost = Arc::new(AtomicU64::new(0));
+        {
+            let alive = alive.clone();
+            std::thread::spawn(move || {
+                while let Ok(data) = rx.recv() {
+                    if stdin.write_all(&data).is_err() {
+                        break;
+                    }
+                }
+                alive.store(false, Ordering::Relaxed);
+            });
+        }
+        {
+            let alive = alive.clone();
+            let frame = frame.clone();
+            let bytes_in = bytes_in.clone();
+            let (pics_in, lost) = (pics_in.clone(), lost.clone());
+            std::thread::spawn(move || {
+                let size = (w * h * 4) as usize;
+                let mut buf = vec![0u8; size];
+                let mut last_bytes = (Instant::now(), 0u64);
+                let mut last_pics = 0u64;
+                let mut last_log = Instant::now();
+                while stdout.read_exact(&mut buf).is_ok() {
+                    let mut f = frame.lock().unwrap();
+                    std::mem::swap(&mut f.rgba, &mut buf);
+                    if buf.len() != size {
+                        buf = vec![0u8; size];
+                    }
+                    f.seq += 1;
+                    let now = Instant::now();
+                    f.times.push_back(now);
+                    while f.times.front().map_or(false, |t| now.duration_since(*t) > Duration::from_secs(1)) {
+                        f.times.pop_front();
+                    }
+                    f.fps = f.times.len() as f32;
+                    if last_bytes.0.elapsed() >= Duration::from_secs(1) {
+                        let secs = last_bytes.0.elapsed().as_secs_f32();
+                        let b = bytes_in.load(Ordering::Relaxed);
+                        let p = pics_in.load(Ordering::Relaxed);
+                        f.kbps_in = (b - last_bytes.1) as f32 * 8.0 / 1000.0 / secs;
+                        f.fps_received = (p - last_pics) as f32 / secs;
+                        f.lost = lost.load(Ordering::Relaxed);
+                        last_bytes = (now, b);
+                        last_pics = p;
+                        if last_log.elapsed() >= Duration::from_secs(10) {
+                            last_log = now;
+                            crate::settings::log_line(&format!(
+                                "watch stats: {w}x{h}, received {:.0} pictures/s, shown {:.0}/s, {} skipped here so far, {:.1} Mbps in",
+                                f.fps_received,
+                                f.fps,
+                                f.lost,
+                                f.kbps_in / 1000.0
+                            ));
+                        }
+                    }
+                    drop(f);
+                    ctx.request_repaint();
+                }
+                alive.store(false, Ordering::Relaxed);
+                ctx.request_repaint();
+            });
+        }
+        Ok(Self {
+            tx,
+            need_key: AtomicBool::new(true),
+            child: Mutex::new(child),
+            frame,
+            alive,
+            width: w,
+            height: h,
+            decoder,
+            bytes_in,
+            pics_in,
+            lost,
+            started: Instant::now(),
+        })
+    }
+
+    /// Hand one received picture to the decoder. Pictures that can't be decoded yet are skipped.
+    pub fn push(&self, key: bool, data: &[u8]) {
+        self.pics_in.fetch_add(1, Ordering::Relaxed);
+        if self.need_key.load(Ordering::Relaxed) {
+            if !key {
+                self.lost.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            self.need_key.store(false, Ordering::Relaxed);
+        }
+        self.bytes_in.fetch_add(data.len() as u64, Ordering::Relaxed);
+        if let Err(TrySendError::Full(_)) = self.tx.try_send(data.to_vec()) {
+            self.need_key.store(true, Ordering::Relaxed);
+            self.lost.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// True when the decoder quit before showing anything (try the next decoder).
+    pub fn failed_early(&self) -> bool {
+        !self.alive.load(Ordering::Relaxed) && self.frame.lock().unwrap().seq == 0
+            && self.started.elapsed() < Duration::from_secs(30)
+    }
+}
+
+impl Drop for VideoDecoder {
+    fn drop(&mut self) {
+        if let Ok(mut c) = self.child.lock() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+// ---------------------------------------------------------------- voice helpers
+
+pub fn spawn_mic() -> std::io::Result<Child> {
+    spawn_sound(
+        "pulsesrc buffer-time=40000 latency-time=10000 ! audioconvert ! audioresample \
+         ! audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved ! fdsink fd=1 sync=false",
+        false,
+        true,
+        "microphone",
+    )
+}
+
+/// A short soft chime for new messages.
+pub fn play_chime() {
+    std::thread::spawn(|| {
+        if let Ok(mut c) = spawn_sound(
+            "audiotestsrc wave=sine freq=880 volume=0.12 num-buffers=6 samplesperbuffer=960 ! audioconvert ! audioresample ! pulsesink",
+            false,
+            false,
+            "chime",
+        ) {
+            let _ = c.wait();
+        }
+    });
+}
+
+/// What this computer is playing (for sharing a screen's sound).
+pub fn spawn_monitor() -> std::io::Result<Child> {
+    spawn_sound(
+        "pulsesrc device=@DEFAULT_MONITOR@ buffer-time=40000 latency-time=10000 ! audioconvert ! audioresample \
+         ! audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved ! fdsink fd=1 sync=false",
+        false,
+        true,
+        "screen-sound",
+    )
+}
+
+pub fn spawn_speaker() -> std::io::Result<Child> {
+    spawn_sound(
+        "fdsrc fd=0 blocksize=1920 ! rawaudioparse use-sink-caps=false format=pcm pcm-format=s16le sample-rate=48000 num-channels=1 \
+         ! audioconvert ! audioresample ! pulsesink buffer-time=60000 latency-time=10000 sync=false",
+        true,
+        false,
+        "speakers",
+    )
+}
+
+/// The settings page's screen-sharing check: open the picker, then capture a few pictures of
+/// the chosen screen, inside the sandbox and, if that fails, through the host system.
+pub fn test_screen_capture() -> Result<String, String> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let picked = rt.block_on(async {
+        match tokio::time::timeout(PICKER_TIMEOUT, pick_screen(None, false)).await {
+            Ok(r) => r,
+            Err(_) => Err("The picker stayed open without a choice for 3 minutes.".to_string()),
+        }
+    })?;
+    let target = pw_target(picked.node, picked.serial);
+    let log = crate::settings::config_dir().join("screen-test.log");
+    let pipe = format!("pipewiresrc fd=3 {target} num-buffers=20 ! videoconvert ! fakesink");
+    let mut errors = Vec::new();
+    for on_host in [false, true] {
+        if on_host && !host_gst_works() {
+            break;
+        }
+        let fd = rt
+            .block_on(picked.portal.proxy.open_pipe_wire_remote(&picked.portal.session, Default::default()))
+            .map_err(|e| format!("Could not open the screen picture: {e}"))?;
+        let mut child = spawn_pipeline_ex(&pipe, Some(&fd), false, false, Some(&log), on_host).map_err(|e| e.to_string())?;
+        drop(fd);
+        let start = Instant::now();
+        let ok = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st.success(),
+                Ok(None) if start.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    let _ = child.kill();
+                    break false;
+                }
+            }
+        };
+        if ok {
+            CAPTURE_ON_HOST.store(on_host, Ordering::Relaxed);
+            let _ = rt.block_on(picked.portal.session.close());
+            return Ok(format!(
+                "Screen sharing works: captured a {}×{} picture{}.",
+                picked.source.0,
+                picked.source.1,
+                if on_host { " (through the host system)" } else { "" }
+            ));
+        }
+        errors.push(last_log_line(&log).unwrap_or_else(|| "no pictures arrived".into()));
+    }
+    let _ = rt.block_on(picked.portal.session.close());
+    Err(format!("The screen was picked, but no pictures came through: {}", errors.join(" / ")))
+}
+
+/// Runs the screen-cast portal steps that come before the picker, printing each result.
+pub fn portal_check() {
+    use ashpd::desktop::screencast::*;
+    use ashpd::desktop::PersistMode;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let proxy = match Screencast::new().await {
+            Ok(p) => p,
+            Err(e) => return println!("proxy: {e:?}"),
+        };
+        println!("proxy ok, version {}", proxy.version());
+        let session = match proxy.create_session(Default::default()).await {
+            Ok(s) => s,
+            Err(e) => return println!("create_session: {e:?}"),
+        };
+        println!("session ok");
+        let opts = SelectSourcesOptions::default()
+            .set_cursor_mode(CursorMode::EMBEDDED)
+            .set_sources(SourceType::MONITOR | SourceType::WINDOW)
+            .set_multiple(false)
+            .set_persist_mode(PersistMode::ExplicitlyRevoked);
+        match proxy.select_sources(&session, opts).await {
+            Ok(r) => println!("select_sources ok: {:?}", r.response().err()),
+            Err(e) => println!("select_sources: {e:?}"),
+        }
+        if std::env::args().any(|a| a == "--full") {
+            println!("calling start (the picker should appear)…");
+            match tokio::time::timeout(Duration::from_secs(40), proxy.start(&session, None, Default::default())).await {
+                Err(_) => println!("start: no answer within 40 s (picker never closed or never appeared)"),
+                Ok(Err(e)) => println!("start error: {e:?}"),
+                Ok(Ok(req)) => match req.response() {
+                    Err(e) => println!("start response: {e:?}"),
+                    Ok(s) => {
+                        for st in s.streams() {
+                            println!("stream node {} serial {:?} size {:?}", st.pipe_wire_node_id(), st.pipewire_serial(), st.size());
+                        }
+                        if let Some(st) = s.streams().first() {
+                            match proxy.open_pipe_wire_remote(&session, Default::default()).await {
+                                Ok(fd) => {
+                                    let target = pw_target(st.pipe_wire_node_id(), st.pipewire_serial());
+                                    let log = std::path::PathBuf::from("/tmp/hearth-portal-check.log");
+                                    let pipe = format!("pipewiresrc fd=3 {target} num-buffers=30 ! videoconvert ! fakesink");
+                                    match spawn_pipeline_logged(&pipe, Some(&fd), false, false, Some(&log)) {
+                                        Ok(mut c) => {
+                                            let st = c.wait();
+                                            println!("capture test exit: {st:?}; log: {:?}", last_log_line(&log));
+                                        }
+                                        Err(e) => println!("capture spawn: {e}"),
+                                    }
+                                }
+                                Err(e) => println!("open_pipe_wire_remote: {e:?}"),
+                            }
+                        }
+                    }
+                },
+            }
+        }
+        let _ = session.close().await;
+    });
+}

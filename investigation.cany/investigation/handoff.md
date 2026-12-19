@@ -1,0 +1,3 @@
+# Handoff
+
+Round 11: AppImage. tools/make-appimage.sh: cargo build --release, AppDir (AppRun, hearth.desktop, svg icon), downloads AppImage type2 runtime (GitHub continuous, sha 617aa773…), host mksquashfs zstd, output app/dist/Hearth-x86_64.AppImage (7.8 MB). hosting::exe() uses $APPIMAGE so background servers/autostart start from the AppImage file. Tested: AppImage --version, --screenshot, and --server on 7804 (then stopped; its tailscale serve entry removed). Person's Hearth network is signed in (hearth-my-computer 100.99.90.92, serving 7777→17777). GStreamer/Tailscale not bundled (system or auto-download). rebuild_check passed.

@@ -1,0 +1,1205 @@
+{
+  "id": "ev_fc3fb315140fe0f6659342f0f8037cb5a7d6d9d7b57966c35e0f0a4e5aeab4c8",
+  "subject": {
+    "kind": "elf",
+    "sha256": "e16a2f32aed6976cc0ee977805064a9bbde52e91140cea7ac2487affeb464c43",
+    "name": "updater_bootstrap"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "stream|screen|bitrate|framerate|resolution|quality|1080|720"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x6f470",
+        "references": [
+          {
+            "from": "0x28a3e8",
+            "function": "sub_28a232"
+          }
+        ],
+        "section": ".rodata",
+        "text": " SCREEN=RCONTROLReleased"
+      },
+      {
+        "address": "0x6fe58",
+        "references": [
+          {
+            "from": "0x3d8383",
+            "function": "sub_3d8379"
+          },
+          {
+            "from": "0x3d927e",
+            "function": "sub_3d91b7"
+          },
+          {
+            "from": "0x3d933c",
+            "function": "sub_3d91b7"
+          }
+        ],
+        "section": ".rodata",
+        "text": "StreamId"
+      },
+      {
+        "address": "0x700ce",
+        "references": [],
+        "section": ".rodata",
+        "text": "bUInactiveStreamId.3"
+      },
+      {
+        "address": "0x703df",
+        "references": [],
+        "section": ".rodata",
+        "text": "fXcursorImageHashXkbAllocGeomKeysXScreenOfDisplayInsufficientData"
+      },
+      {
+        "address": "0x70ef0",
+        "references": [
+          {
+            "from": "0x76b9f0",
+            "function": "sub_76b260"
+          }
+        ],
+        "section": ".rodata",
+        "text": "ForceScreenSaver"
+      },
+      {
+        "address": "0x7167f",
+        "references": [],
+        "section": ".rodata",
+        "text": "EXDisplayOfScreenXkbGetDeviceInfo"
+      },
+      {
+        "address": "0x718e0",
+        "references": [
+          {
+            "from": "0x4e7fbf",
+            "function": "sub_4e7d60"
+          }
+        ],
+        "section": ".rodata",
+        "text": "UnrecognisedNameAcceptedFinishedunset_fullscreen"
+      },
+      {
+        "address": "0x72200",
+        "references": [
+          {
+            "from": "0x4e9575",
+            "function": "sub_4e9274"
+          }
+        ],
+        "section": ".rodata",
+        "text": "InvalidKeyUpdatelogical_positionXWidthMMOfScreen"
+      },
+      {
+        "address": "0x78280",
+        "references": [
+          {
+            "from": "0x61fe8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "RandR::GetScreenResourcesCurrent"
+      },
+      {
+        "address": "0x844bc",
+        "references": [
+          {
+            "from": "0x49010",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-util-0.3.32/src/stream/futures_unordered/mod.rs"
+      },
+      {
+        "address": "0x8634d",
+        "references": [
+          {
+            "from": "0x27de8",
+            "function": null
+          },
+          {
+            "from": "0x27e00",
+            "function": null
+          },
+          {
+            "from": "0x27e18",
+            "function": null
+          },
+          {
+            "from": "0x27e30",
+            "function": null
+          },
+          {
+            "from": "0x27e48",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/buffer.rs"
+      },
+      {
+        "address": "0x88721",
+        "references": [
+          {
+            "from": "0x3d7db8",
+            "function": "sub_3d7d6e"
+          },
+          {
+            "from": "0x3d8655",
+            "function": "sub_3d860b"
+          }
+        ],
+        "section": ".rodata",
+        "text": "!dangling store key for stream_id="
+      },
+      {
+        "address": "0x88745",
+        "references": [
+          {
+            "from": "0x117e0",
+            "function": null
+          },
+          {
+            "from": "0x11a08",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/flow_control.rs"
+      },
+      {
+        "address": "0x8b1fd",
+        "references": [
+          {
+            "from": "0x11840",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/state.rs"
+      },
+      {
+        "address": "0x8c4cf",
+        "references": [
+          {
+            "from": "0x115e8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/frame/stream_id.rs"
+      },
+      {
+        "address": "0x8d65e",
+        "references": [
+          {
+            "from": "0x3dfdf1",
+            "function": "sub_3dfd68"
+          }
+        ],
+        "section": ".rodata",
+        "text": ";GOAWAY stream IDs shouldn't be higher; last_processed_id = "
+      },
+      {
+        "address": "0x8d69c",
+        "references": [],
+        "section": ".rodata",
+        "text": ", f.last_stream_id() = "
+      },
+      {
+        "address": "0x8d869",
+        "references": [
+          {
+            "from": "0x224d8",
+            "function": null
+          },
+          {
+            "from": "0x224f0",
+            "function": null
+          },
+          {
+            "from": "0x22508",
+            "function": null
+          },
+          {
+            "from": "0x22520",
+            "function": null
+          },
+          {
+            "from": "0x22538",
+            "function": null
+          },
+          {
+            "from": "0x22550",
+            "function": null
+          },
+          {
+            "from": "0x22568",
+            "function": null
+          },
+          {
+            "from": "0x22580",
+            "function": null
+          },
+          {
+            "from": "0x22598",
+            "function": null
+          },
+          {
+            "from": "0x225b0",
+            "function": null
+          },
+          {
+            "from": "0x225c8",
+            "function": null
+          },
+          {
+            "from": "0x225e0",
+            "function": null
+          },
+          {
+            "from": "0x225f8",
+            "function": null
+          },
+          {
+            "from": "0x22610",
+            "function": null
+          },
+          {
+            "from": "0x22628",
+            "function": null
+          },
+          {
+            "from": "0x22640",
+            "function": null
+          },
+          {
+            "from": "0x22658",
+            "function": null
+          },
+          {
+            "from": "0x22670",
+            "function": null
+          },
+          {
+            "from": "0x22688",
+            "function": null
+          },
+          {
+            "from": "0x226a0",
+            "function": null
+          },
+          {
+            "from": "0x226b8",
+            "function": null
+          },
+          {
+            "from": "0x226d0",
+            "function": null
+          },
+          {
+            "from": "0x226e8",
+            "function": null
+          },
+          {
+            "from": "0x22700",
+            "function": null
+          },
+          {
+            "from": "0x22718",
+            "function": null
+          },
+          {
+            "from": "0x22730",
+            "function": null
+          },
+          {
+            "from": "0x22748",
+            "function": null
+          },
+          {
+            "from": "0x22760",
+            "function": null
+          },
+          {
+            "from": "0x22778",
+            "function": null
+          },
+          {
+            "from": "0x22790",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/png-0.18.1/src/decoder/stream.rs"
+      },
+      {
+        "address": "0x8ed32",
+        "references": [
+          {
+            "from": "0x28640",
+            "function": null
+          },
+          {
+            "from": "0x3f8d8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.51.1/src/net/tcp/stream.rs"
+      },
+      {
+        "address": "0x8f930",
+        "references": [
+          {
+            "from": "0x11318",
+            "function": null
+          },
+          {
+            "from": "0x11330",
+            "function": null
+          },
+          {
+            "from": "0x114c8",
+            "function": null
+          },
+          {
+            "from": "0x114e0",
+            "function": null
+          },
+          {
+            "from": "0x11858",
+            "function": null
+          },
+          {
+            "from": "0x11900",
+            "function": null
+          },
+          {
+            "from": "0x11918",
+            "function": null
+          },
+          {
+            "from": "0x27860",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/store.rs"
+      },
+      {
+        "address": "0x8fe42",
+        "references": [],
+        "section": ".rodata",
+        "text": "XDefaultScreen"
+      },
+      {
+        "address": "0x9551e",
+        "references": [
+          {
+            "from": "0x11a20",
+            "function": null
+          },
+          {
+            "from": "0x11a38",
+            "function": null
+          },
+          {
+            "from": "0x11a50",
+            "function": null
+          },
+          {
+            "from": "0x11a68",
+            "function": null
+          },
+          {
+            "from": "0x11a80",
+            "function": null
+          },
+          {
+            "from": "0x11a98",
+            "function": null
+          },
+          {
+            "from": "0x11ab0",
+            "function": null
+          },
+          {
+            "from": "0x11ac8",
+            "function": null
+          },
+          {
+            "from": "0x11ae0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/counts.rs"
+      },
+      {
+        "address": "0x95ce3",
+        "references": [
+          {
+            "from": "0x281c0",
+            "function": null
+          },
+          {
+            "from": "0x3f8f0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.51.1/src/net/unix/stream.rs"
+      },
+      {
+        "address": "0x98514",
+        "references": [
+          {
+            "from": "0x11270",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-util-0.3.32/src/stream/futures_unordered/abort.rs"
+      },
+      {
+        "address": "0x98d71",
+        "references": [
+          {
+            "from": "0x4eb00",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "unset_fullscreen"
+      },
+      {
+        "address": "0x9ad6c",
+        "references": [
+          {
+            "from": "0x5bf70",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/zbus-5.19.0/src/message_stream.rs"
+      },
+      {
+        "address": "0x9afdb",
+        "references": [
+          {
+            "from": "0x7fed76",
+            "function": "sub_7febf9"
+          }
+        ],
+        "section": ".rodata",
+        "text": "922337203685477580"
+      },
+      {
+        "address": "0x9b5cd",
+        "references": [
+          {
+            "from": "0x114b0",
+            "function": null
+          },
+          {
+            "from": "0x117f8",
+            "function": null
+          },
+          {
+            "from": "0x11810",
+            "function": null
+          },
+          {
+            "from": "0x11828",
+            "function": null
+          },
+          {
+            "from": "0x27830",
+            "function": null
+          },
+          {
+            "from": "0x27848",
+            "function": null
+          },
+          {
+            "from": "0x28190",
+            "function": null
+          },
+          {
+            "from": "0x281a8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/recv.rs"
+      },
+      {
+        "address": "0x9c9f4",
+        "references": [
+          {
+            "from": "0x11930",
+            "function": null
+          },
+          {
+            "from": "0x11948",
+            "function": null
+          },
+          {
+            "from": "0x11960",
+            "function": null
+          },
+          {
+            "from": "0x11978",
+            "function": null
+          },
+          {
+            "from": "0x11990",
+            "function": null
+          },
+          {
+            "from": "0x119a8",
+            "function": null
+          },
+          {
+            "from": "0x11c18",
+            "function": null
+          },
+          {
+            "from": "0x11c60",
+            "function": null
+          },
+          {
+            "from": "0x27878",
+            "function": null
+          },
+          {
+            "from": "0x27890",
+            "function": null
+          },
+          {
+            "from": "0x279b0",
+            "function": null
+          },
+          {
+            "from": "0x279c8",
+            "function": null
+          },
+          {
+            "from": "0x279e0",
+            "function": null
+          },
+          {
+            "from": "0x279f8",
+            "function": null
+          },
+          {
+            "from": "0x27a10",
+            "function": null
+          },
+          {
+            "from": "0x27a28",
+            "function": null
+          },
+          {
+            "from": "0x27a40",
+            "function": null
+          },
+          {
+            "from": "0x27a58",
+            "function": null
+          },
+          {
+            "from": "0x27a70",
+            "function": null
+          },
+          {
+            "from": "0x27a88",
+            "function": null
+          },
+          {
+            "from": "0x27e60",
+            "function": null
+          },
+          {
+            "from": "0x281d8",
+            "function": null
+          },
+          {
+            "from": "0x281f0",
+            "function": null
+          },
+          {
+            "from": "0x28208",
+            "function": null
+          },
+          {
+            "from": "0x28d48",
+            "function": null
+          },
+          {
+            "from": "0x28d60",
+            "function": null
+          },
+          {
+            "from": "0x28d78",
+            "function": null
+          },
+          {
+            "from": "0x28d90",
+            "function": null
+          },
+          {
+            "from": "0x28da8",
+            "function": null
+          },
+          {
+            "from": "0x28dc0",
+            "function": null
+          },
+          {
+            "from": "0x28dd8",
+            "function": null
+          },
+          {
+            "from": "0x28df0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/streams.rs"
+      },
+      {
+        "address": "0x9efd0",
+        "references": [],
+        "section": ".rodata",
+        "text": "stream error sent by user: "
+      },
+      {
+        "address": "0xa0546",
+        "references": [
+          {
+            "from": "0x21de8",
+            "function": null
+          },
+          {
+            "from": "0x21e00",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/miniz_oxide-0.8.9/src/inflate/stream.rs"
+      },
+      {
+        "address": "0xa2da4",
+        "references": [],
+        "section": ".rodata",
+        "text": "stream error received: "
+      },
+      {
+        "address": "0xa3e25",
+        "references": [
+          {
+            "from": "0x21e60",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/nix/store/x7nijlsbbrlzvcwvprdrpzdvby221j7i-rust-default-1.99.0-nightly-2026-08-02/lib/rustlib/src/rust/library/std/src/os/unix/net/stream.rs"
+      },
+      {
+        "address": "0xa3f2a",
+        "references": [
+          {
+            "from": "0x117c8",
+            "function": null
+          },
+          {
+            "from": "0x277e8",
+            "function": null
+          },
+          {
+            "from": "0x27800",
+            "function": null
+          },
+          {
+            "from": "0x27818",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/prioritize.rs"
+      },
+      {
+        "address": "0xa50e6",
+        "references": [
+          {
+            "from": "0x11870",
+            "function": null
+          },
+          {
+            "from": "0x11888",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/h2-0.4.20/src/proto/streams/stream.rs"
+      },
+      {
+        "address": "0xa6816",
+        "references": [
+          {
+            "from": "0x2b118",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-util-0.7.18/src/io/stream_reader.rs"
+      },
+      {
+        "address": "0xa6d6a",
+        "references": [
+          {
+            "from": "0x4eab8",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "set_fullscreen"
+      },
+      {
+        "address": "0xa77df",
+        "references": [],
+        "section": ".rodata",
+        "text": "stream error detected: "
+      },
+      {
+        "address": "0xa817f",
+        "references": [
+          {
+            "from": "0x5ed00",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "/root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/winnow-1.0.4/src/stream/mod.rs"
+      },
+      {
+        "address": "0xb1c43",
+        "references": [
+          {
+            "from": "0x27d688",
+            "function": "sub_27d644"
+          },
+          {
+            "from": "0x27d693",
+            "function": "sub_27d644"
+          },
+          {
+            "from": "0x27d743",
+            "function": "sub_27d718"
+          },
+          {
+            "from": "0x27d74e",
+            "function": "sub_27d718"
+          },
+          {
+            "from": "0x27d842",
+            "function": "sub_27d80f"
+          },
+          {
+            "from": "0x283e71",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x283eea",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x283ef6",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x283f34",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284066",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2840a7",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2841cd",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28420c",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28436f",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284382",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2843c5",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2844e7",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x2845ff",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28464c",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284aa5",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284ac1",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284b30",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284b69",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x284bf6",
+            "function": "sub_283e35"
+          },
+          {
+            "from": "0x28c5d3",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28c5de",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28ca38",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28ca43",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28d414",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28d41f",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28da76",
+            "function": "sub_28b81f"
+          },
+          {
+            "from": "0x28da81",
+            "function": "sub_28b81f"
+          }
+        ],
+        "section": ".rodata",
+        "text": "DISCORD_BOOTSTRAP_X11_RETRYCould not load the required symbols from libwayland-client.so.0 / libwayland-client.soCould not load the required symbols from libxkbcommon-x11.so.0 / libxkbcommon-x11.soCould not load the required symbols from libxkbcommon.so.0 / libxkbcommon.sono-guiroot-pathrelease-channelrepository-urldistributionname_targetupdate_idsize_bytesduration_mssuccessarch_targethost_version_targetmodule_version_targethost_version_frommodule_version_fromarch_fromtask_hostDownloadMetricsFailed to spawn XCB connectionFailed to wrap XCB connectionCombinedMetricsdownload_duration_msinstall_duration_mstotal_duration_msPingErrorFailed to send geometry requestFailed to send window attributes requestFailed to generate GC IDFailed to send GC creation requestFailed to create GCFailed to get geometry replyFailed to get window attributes replyFailed to resize X11 bufferNamedCharacterdevice_idphaseforceLineDeltaPixelDeltaModifiersKeysInnerSizeWriternew_inner_sizetransition_statusMust set size of surface before calling `present_with_damage()`RightNumpadCalibratedmax_possible_forcealtitude_angleNormalizedKeyEventExtratext_with_all_modifierskey_without_modifiersModifiersStateFromUtf8ErrorbytesMiddleForwardActivationTokentokenLaunchPointerMetricsinstall_state_successinstall_state_cleanup_successlinux_symlink_successMust set size of surface before calling `buffer_mut()`Failed to create proxy for surface ID.UpdaterMetricsDownloadUpdaterMetricsInstallUpdaterMetricsCombinedUpdaterMetricsTransitionStatusUpdaterMetricsLaunchPointerBadMessageBackendNewEventsWindowEventwindow_ideventDeviceEventUserEventSuspendedResumedAboutToWaitLoopExitingMemoryWarningWe just created this registryphysical_keylogical_keyrepeatplatform_specificAsyncRequestSerialBackquoteBackslashBracketLeftBracketRightCommaDigit0Digit1Digit2Digit3Digit4Digit5Digit6Digit7Digit8Digit9EqualIntlBackslashIntlRoIntlYenMinusPeriodQuoteSemicolonSlashAltLeftBackspaceControlLeftControlRightSuperLeftSuperRightShiftLeftShiftRightSpaceTabConvertLang1Lang2Lang3Lang4Lang5NonConvertDeleteInsertPageUpArrowDownArrowLeftArrowRightArrowUpNumLockNumpad0Numpad1Numpad2Numpad3Numpad4Numpad5Numpad6Numpad7Numpad8Numpad9NumpadAddNumpadBackspaceNumpadClearNumpadCommaNumpadDecimalNumpadDivideNumpadEnterNumpadEqualNumpadHashNumpadMemoryAddNumpadMemoryClearNumpadMemoryRecallNumpadMemoryStoreNumpadMemorySubtractNumpadMultiplyNumpadParenLeftNumpadStarNumpadSubtractEscapeFnFnLockPrintScreenScrollLockPauseBrowserBackBrowserForwardBrowserHomeBrowserRefreshBrowserSearchBrowserStopEjectLaunchApp1LaunchApp2LaunchMailMediaPlayPauseMediaSelectMediaStopMediaTrackNextMediaTrackPreviousPowerSleepAudioVolumeDownAudioVolumeMuteAudioVolumeUpWakeUpHyperTurboAbortResumeSuspendAgainCutPastePropsSelectF1F2F3F4F5F6F7F8F9F10F11F12F13F14F15F16F17F18F19F20F21F22F23F24F25F26F27F28F29F30F31F32F33F34F35pressed_modsEnabledPreeditCommitLightAltControlShiftSymbolSymbolLockSuperClearCrSelExSelAcceptExecuteBrightnessDownBrightnessUpLogOffHibernateStandbyAllCandidatesAlphanumericCodeInputComposeFinalModeGroupFirstGroupLastGroupNextGroupPreviousModeChangeNextCandidatePreviousCandidateProcessSingleCandidateHangulModeHanjaModeJunjaModeHankakuKanjiModeRomajiZenkakuZenkakuHankakuSoft1Soft2Soft3Soft4ChannelDownChannelUpCloseMailForwardMailReplyMediaCloseMediaPauseMediaPlayMediaRecordMediaRewindPrintSpellCheckKey11Key12AudioBalanceRightAudioBassBoostDownAudioBassBoostToggleAudioFaderFrontAudioFaderRearAudioSurroundModeNextAudioTrebleDownAudioTrebleUpMicrophoneVolumeDownMicrophoneVolumeUpMicrophoneVolumeMuteSpeechCorrectionListSpeechInputToggleLaunchApplication1LaunchApplication2LaunchCalendarLaunchContactsLaunchMediaPlayerLaunchMusicPlayerLaunchPhoneLaunchScreenSaverLaunchSpreadsheetLaunchWebCamLaunchWordProcessorAppSwitchCameraCameraFocusEndCallGoBackGoHomeHeadsetHookMannerModeVoiceDialTVTVAntennaCableTVAudioDescriptionTVAudioDescriptionMixDownTVAudioDescriptionMixUpTVContentsMenuTVDataServiceTVInputTVInputComponent1TVInputComponent2TVInputComposite1TVInputComposite2TVInputHDMI1TVInputHDMI2TVInputHDMI3TVInputHDMI4TVInputVGA1TVMediaContextTVNe"
+      },
+      {
+        "address": "0xb3570",
+        "references": [
+          {
+            "from": "0x7be0",
+            "function": null
+          }
+        ],
+        "section": ".rodata",
+        "text": "ScreenParentBackgroundWidgetMdiPopupOverlayTopLeftBottomRightTopEdgeBottomEdgeRightEdgelocalized_namekey_bindingLabelledByControllerForControlledByTooltipForNodeChildOfNodeParentOfFlowsToFlowsFromSubwindowOfEmbedsEmbeddedByParentWindowOfDescriptionForDescribedByDetailsDetailsForErrorMessagevariant index 0 <= i < 3variant index 0 <= i < 5variant index 0 <= i < 7"
+      },
+      {
+        "address": "0xb855d",
+        "references": [],
+        "section": ".rodata",
+        "text": "6720"
+      },
+      {
+        "address": "0xc32b5",
+        "references": [],
+        "section": ".rodata",
+        "text": "feesad>\rs:// [];tollplug(){\n{\r\n .js'200pdualboat.JPG);\n}quot);\n\n');\n\r\n}\r201420152016201720182019202020212022202320242025202620272028202920302031203220332034203520362037201320122011201020092008200720062005200420032002200120001999199819971996199519941993199219911990198919881987198619851984198319821981198019791978197719761975197419731972197119701969196819671966196519641963196219611960195919581957195619551954195319521951195010001024139400009999comomásesteestaperotodohacecadaañobiendíaasívidacasootroforosolootracualdijosidograntipotemadebealgoquéestonadatrespococasabajotodasinoaguapuesunosantediceluisellamayozonaamorpisoobraclicellodioshoracasiзанаомрарутанепоотизнодотожеонихНаеебымыВысовывоНообПолиниРФНеМытыОнимдаЗаДаНуОбтеИзейнуммТыужفيأنمامعكلأورديافىهولملكاولهبسالإنهيأيقدهلثمبهلوليبلايبكشيامأمنتبيلنحبهممشوشfirstvideolightworldmediawhitecloseblackrightsmallbooksplacemusicfieldorderpointvalueleveltableboardhousegroupworksyearsstatetodaywaterstartstyledeathpowerphonenighterrorinputabouttermstitletoolseventlocaltimeslargewordsgamesshortspacefocusclearmodelblockguideradiosharewomenagainmoneyimagenamesyounglineslatercolorgreenfront&amp;watchforcepricerulesbeginaftervisitissueareasbelowindextotalhourslabelprintpressbuiltlinksspeedstudytradefoundsenseundershownformsrangeaddedstillmovedtakenaboveflashfixedoftenotherviewschecklegalriveritemsquickshapehumanexistgoingmoviethirdbasicpeacestagewidthloginideaswrotepagesusersdrivestorebreaksouthvoicesitesmonthwherebuildwhichearthforumthreesportpartyClicklowerlivesclasslayerentrystoryusagesoundcourtyour birthpopuptypesapplyImagebeinguppernoteseveryshowsmeansextramatchtrackknownearlybegansuperpapernorthlearngivennamedendedTermspartsGroupbrandusingwomanfalsereadyaudiotakeswhile.com/livedcasesdailychildgreatjudgethoseunitsneverbroadcoastcoverapplefilescyclesceneplansclickwritequeenpieceemailframeolderphotolimitcachecivilscaleenterthemetheretouchboundroyalaskedwholesincestock namefaithheartemptyofferscopeownedmightalbumthinkbloodarraymajortrustcanonunioncountvalidstoneStyleLoginhappyoccurleft:freshquitefilmsgradeneedsurbanfightbasishoverauto;route.htmlmixedfinalYour slidetopicbrownalonedrawnsplitreachRightdatesmarchquotegoodsLinksdoubtasyncthumballowchiefyouthnovel10px;serveuntilhandsCheckSpacequeryjamesequaltwice0,000Startpanelsongsroundeightshiftworthpostsleadsweeksavoidthesemilesplanesmartalphaplantmarksratesplaysclaimsalestextsstarswrong</h3>thing.org/multiheardPowerstandtokensolid(thisbringshipsstafftriedcallsfullyfactsagentThis //-->adminegyptEvent15px;Emailtrue\"crossspentblogsbox\">notedleavechinasizesguest</h4>robotheavytrue,sevengrandcrimesignsawaredancephase><!--en_US&#39;200px_namelatinenjoyajax.ationsmithU.S. holdspeterindianav\">chainscorecomesdoingpriorShare1990sromanlistsjapanfallstrialowneragree</h2>abusealertopera\"-//WcardshillsteamsPhototruthclean.php?saintmetallouismeantproofbriefrow\">genretrucklooksValueFrame.net/-->\n<try {\nvar makescostsplainadultquesttrainlaborhelpscausemagicmotortheir250pxleaststepsCountcouldglasssidesfundshotelawardmouthmovesparisgivesdutchtexasfruitnull,||[];top\">\n<!--POST\"ocean<br/>floorspeakdepth sizebankscatchchart20px;aligndealswould50px;url=\"parksmouseMost ...</amongbrainbody none;basedcarrydraftreferpage_home.meterdelaydreamprovejoint</tr>drugs<!-- aprilidealallenexactforthcodeslogicView seemsblankports (200saved_linkgoalsgrantgreekhomesringsrated30px;whoseparse();\" Blocklinuxjonespixel');\">);if(-leftdavidhorseFocusraiseboxesTrackement</em>bar\">.src=toweralt=\"cablehenry24px;setupitalysharpminortastewantsthis.resetwheelgirls/css/100%;clubsstuffbiblevotes 1000korea});\r\nbandsqueue= {};80px;cking{\r\n\t\taheadclockirishlike ratiostatsForm\"yahoo)[0];Aboutfinds</h1>debugtasksURL =cells})();12px;primetellsturns0x600.jpg\"spainbeachtaxesmicroangel--></giftssteve-linkbody.});\n\tmount (199FAQ</rogerfrankClass28px;feeds<h1><scotttests22px;drink) || lewisshall#039; for lovedwaste00px;ja:"
+      },
+      {
+        "address": "0xc443c",
+        "references": [],
+        "section": ".rodata",
+        "text": "id=\"cName\"worseshots-box-delta\n&lt;bears:48Z<data-rural</a> spendbakershops= \"\";php\">ction13px;brianhellosize=o=%2F joinmaybe<img img\">, fjsimg\" \")[0]MTopBType\"newlyDanskczechtrailknows</h5>faq\">zh-cn10);\n-1\");type=bluestrulydavis.js';>\r\n<!steel you h2>\r\nform jesus100% menu.\r\n\t\r\nwalesrisksumentddingb-likteachgif\" vegasdanskeestishqipsuomisobredesdeentretodospuedeañosestátienehastaotrospartedondenuevohacerformamismomejormundoaquídíassóloayudafechatodastantomenosdatosotrassitiomuchoahoralugarmayorestoshorastenerantesfotosestaspaísnuevasaludforosmedioquienmesespoderchileserávecesdecirjoséestarventagrupohechoellostengoamigocosasnivelgentemismaairesjuliotemashaciafavorjuniolibrepuntobuenoautorabrilbuenatextomarzosaberlistaluegocómoenerojuegoperúhaberestoynuncamujervalorfueralibrogustaigualvotoscasosguíapuedosomosavisousteddebennochebuscafaltaeurosseriedichocursoclavecasasleónplazolargoobrasvistaapoyojuntotratavistocrearcampohemoscincocargopisosordenhacenáreadiscopedrocercapuedapapelmenorútilclarojorgecalleponertardenadiemarcasigueellassiglocochemotosmadreclaserestoniñoquedapasarbancohijosviajepabloéstevienereinodejarfondocanalnorteletracausatomarmanoslunesautosvillavendopesartipostengamarcollevapadreunidovamoszonasambosbandamariaabusomuchasubirriojavivirgradochicaallíjovendichaestantalessalirsuelopesosfinesllamabuscoéstalleganegroplazahumorpagarjuntadobleislasbolsabañohablaluchaÁreadicenjugarnotasvalleallácargadolorabajoestégustomentemariofirmacostofichaplatahogarartesleyesaquelmuseobasespocosmitadcielochicomiedoganarsantoetapadebesplayaredessietecortecoreadudasdeseoviejodeseaaguas&quot;domaincommonstatuseventsmastersystemactionbannerremovescrollupdateglobalmediumfilternumberchangeresultpublicscreenchoosenormaltravelissuessourcetargetspringmodulemobileswitchphotosborderregionitselfsocialactivecolumnrecordfollowtitle>eitherlengthfamilyfriendlayoutauthorcreatereviewsummerserverplayedplayerexpandpolicyformatdoublepointsseriespersonlivingdesignmonthsforcesuniqueweightpeopleenergynaturesearchfigurehavingcustomoffsetletterwindowsubmitrendergroupsuploadhealthmethodvideosschoolfutureshadowdebatevaluesObjectothersrightsleaguechromesimplenoticesharedendingseasonreportonlinesquarebuttonimagesenablemovinglatestwinterFranceperiodstrongrepeatLondondetailformeddemandsecurepassedtoggleplacesdevicestaticcitiesstreamyellowattackstreetflighthiddeninfo\">openedusefulvalleycausesleadersecretseconddamagesportsexceptratingsignedthingseffectfieldsstatesofficevisualeditorvolumeReportmuseummoviesparentaccessmostlymother\" id=\"marketgroundchancesurveybeforesymbolmomentspeechmotioninsidematterCenterobjectexistsmiddleEuropegrowthlegacymannerenoughcareeransweroriginportalclientselectrandomclosedtopicscomingfatheroptionsimplyraisedescapechosenchurchdefinereasoncorneroutputmemoryiframepolicemodelsNumberduringoffersstyleskilledlistedcalledsilvermargindeletebetterbrowselimitsGlobalsinglewidgetcenterbudgetnowrapcreditclaimsenginesafetychoicespirit-stylespreadmakingneededrussiapleaseextentScriptbrokenallowschargedividefactormember-basedtheoryconfigaroundworkedhelpedChurchimpactshouldalwayslogo\" bottomlist\">){var prefixorangeHeader.push(couplegardenbridgelaunchReviewtakingvisionlittledatingButtonbeautythemesforgotSearchanchoralmostloadedChangereturnstringreloadMobileincomesupplySourceordersviewed&nbsp;courseAbout island<html cookiename=\"amazonmodernadvicein</a>: The dialoghousesBEGIN MexicostartscentreheightaddingIslandassetsEmpireSchooleffortdirectnearlymanualSelect.\n\nOnejoinedmenu\">PhilipawardshandleimportOfficeregardskillsnationSportsdegreeweekly (e.g.behinddoctorloggedunited</b></beginsplantsassistartistissued300px|canadaagencyschemeremainBrazilsamplelogo\">beyond-scaleacceptservedmarineFootercamera</h1>\n_form\"leavesstress\" />\r\n.gif\" onloadloaderOxfordsistersurvivlistenfemaleDesignsize=\"appealtext\">levelsthankshigherforcedanimalanyoneAfricaagreedrecentPeople<br />wonderpricesturned|| {};main\">inlinesundaywrap\">failedcensusminutebeaconquotes150px|estateremoteemail\"linkedright;signalformal1.htmlsignupprincefloat:.png\" forum.AccesspaperssoundsextendHeightsliderUTF"
+      },
+      {
+        "address": "0xe1c92",
+        "references": [
+          {
+            "from": "0x3d7ce3",
+            "function": "sub_3d7b47"
+          },
+          {
+            "from": "0x3d996d",
+            "function": "sub_3d9882"
+          },
+          {
+            "from": "0x3db27b",
+            "function": "sub_3db190"
+          },
+          {
+            "from": "0x3db37e",
+            "function": "sub_3db293"
+          },
+          {
+            "from": "0x3db481",
+            "function": "sub_3db396"
+          },
+          {
+            "from": "0x3db584",
+            "function": "sub_3db499"
+          },
+          {
+            "from": "0x3db687",
+            "function": "sub_3db59c"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: N::next(&stream).is_none()"
+      },
+      {
+        "address": "0xe1cbe",
+        "references": [
+          {
+            "from": "0x47f916",
+            "function": "sub_47ee10"
+          },
+          {
+            "from": "0x480fc8",
+            "function": "sub_4807f6"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: payload_len_be[0..5].iter().all(|b| *b == 0)h2::ext::Protocolencoding header without name, but no previous index to use for namenot a result of an errorunspecific protocol error detectedunexpected internal error encounteredflow-control protocol violatedsettings ACK not received in timely mannerreceived frame when stream half-closedframe with invalid sizerefused stream before processing any application logicstream no longer neededunable to maintain the header compression contextconnection established in response to a CONNECT request was reset or abnormally closeddetected excessive load generating behaviorsecurity properties do not meet minimum requirementsendpoint requires HTTP/1.1unknown reason"
+      },
+      {
+        "address": "0xe2109",
+        "references": [
+          {
+            "from": "0x4b44d3",
+            "function": "sub_4b1621"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.max_stream_id >= last_processed_id"
+      },
+      {
+        "address": "0xe2172",
+        "references": [
+          {
+            "from": "0x4b470a",
+            "function": "sub_4b4589"
+          }
+        ],
+        "section": ".rodata",
+        "text": "stream closed because of a broken pipe"
+      },
+      {
+        "address": "0xe22ad",
+        "references": [
+          {
+            "from": "0x3d8309",
+            "function": "sub_3d8126"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: stream.is_counted"
+      },
+      {
+        "address": "0xe22d0",
+        "references": [
+          {
+            "from": "0x3d8361",
+            "function": "sub_3d8126"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.num_recv_streams > 0"
+      },
+      {
+        "address": "0xe22fb",
+        "references": [
+          {
+            "from": "0x3d8351",
+            "function": "sub_3d8126"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.num_send_streams > 0"
+      },
+      {
+        "address": "0xe2326",
+        "references": [
+          {
+            "from": "0x3e057b",
+            "function": "sub_3e0514"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.can_inc_num_recv_streams()"
+      },
+      {
+        "address": "0xe2357",
+        "references": [
+          {
+            "from": "0x3dff7a",
+            "function": "sub_3dfefb"
+          },
+          {
+            "from": "0x3e0593",
+            "function": "sub_3e0514"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: !stream.is_counted"
+      },
+      {
+        "address": "0xe237b",
+        "references": [
+          {
+            "from": "0x3dff62",
+            "function": "sub_3dfefb"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.can_inc_num_send_streams()"
+      },
+      {
+        "address": "0xe23ac",
+        "references": [
+          {
+            "from": "0x3d8339",
+            "function": "sub_3d8126"
+          }
+        ],
+        "section": ".rodata",
+        "text": "assertion failed: self.num_local_reset_streams > 0"
+      },
+      {
+        "address": "0xe876c",
+        "references": [
+          {
+            "from": "0x3e60f0",
+            "function": "sub_3e5e05"
+          }
+        ],
+        "section": ".rodata",
+        "text": "StreamRef::drop; mutex poisonedPROTOCOL_ERRORINTERNAL_ERRORFLOW_CONTROL_ERRORSTREAM_CLOSEDREFUSED_STREAMCOMPRESSION_ERRORCONNECT_ERRORENHANCE_YOUR_CALMINADEQUATE_SECURITYHTTP_1_1_REQUIRED"
+      },
+      {
+        "address": "0xe8848",
+        "references": [
+          {
+            "from": "0x3d8cee",
+            "function": "sub_3d8c95"
+          }
+        ],
+        "section": ".rodata",
+        "text": "HalfClosedLocalinactive streamunexpected frame typepayload too bigrelease capacity too bigstream ID overflowedmalformed headersrequest URI missing scheme and authoritypoll_reset after send_response is illegalsend_ping before received previous pongsending SETTINGS before received previous ACKsending PUSH_PROMISE to peer who disabled server pushinvalid informational status code"
+      },
+      {
+        "address": "0xe89d1",
+        "references": [
+          {
+            "from": "0x3d8df3",
+            "function": "sub_3d8c95"
+          },
+          {
+            "from": "0x3d8e8b",
+            "function": "sub_3d8c95"
+          },
+          {
+            "from": "0x3d9673",
+            "function": "sub_3d965f"
+          },
+          {
+            "from": "0x3d96a6",
+            "function": "sub_3d9695"
+          }
+        ],
+        "section": ".rodata",
+        "text": "Streaming"
+      },
+      {
+        "address": "0xe89da",
+        "references": [
+          {
+            "from": "0x3d8f11",
+            "function": "sub_3d8edf"
+          }
+        ],
+        "section": ".rodata",
+        "text": "EndStream"
+      },
+      {
+        "address": "0xe89e3",
+        "references": [
+          {
+            "from": "0x3d8f39",
+            "function": "sub_3d8edf"
+          }
+        ],
+        "section": ".rodata",
+        "text": "ErrorAfterEndStream"
+      }
+    ],
+    "total": 88
+  },
+  "summary": "88 strings match \"stream|screen|bitrate|framerate|resolution|quality|1080|720\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 60,
+    "total": 88,
+    "next_offset": 60
+  },
+  "locations": [],
+  "links": []
+}

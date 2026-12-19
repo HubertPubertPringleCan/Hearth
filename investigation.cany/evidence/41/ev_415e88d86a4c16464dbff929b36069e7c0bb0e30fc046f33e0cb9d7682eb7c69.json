@@ -1,0 +1,51 @@
+{
+  "id": "ev_415e88d86a4c16464dbff929b36069e7c0bb0e30fc046f33e0cb9d7682eb7c69",
+  "subject": {
+    "kind": "unknown",
+    "sha256": "a46c23b7a1710bdbdc0afb4f9529835459e3daaf24cdc77a695502c0e45511eb",
+    "name": "Discord.deb"
+  },
+  "operation": "core_target_triage",
+  "params": {
+    "path": "/run/user/1000/doc/jzYQFQg2FUIJqTMdm0yVSQ/Discord.deb"
+  },
+  "result": {
+    "description": "A file we don't recognise yet",
+    "kind": "unknown",
+    "next_steps": [
+      {
+        "tool": "native_bytes_show",
+        "why": "look at the raw bytes"
+      },
+      {
+        "tool": "core_target_open",
+        "why": "reopen with format=raw-binary if it is machine code"
+      }
+    ],
+    "plain_english": "Discord.deb isn't a format we recognise yet.",
+    "recommended_toolsets": [
+      "core"
+    ],
+    "size": 4594658
+  },
+  "summary": "Discord.deb isn't a format we recognise yet.",
+  "confidence": "inferred",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "linux-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "detected_by_content",
+      "message": "the kind is detected from the first bytes and, to break ties, the file name"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [],
+  "links": []
+}

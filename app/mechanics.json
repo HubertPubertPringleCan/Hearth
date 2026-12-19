@@ -1,0 +1,277 @@
+{
+ "version": 1,
+ "values": [
+  {"name": "built-in network mode", "group": "network", "value": "tailscaled userspace networking, own state and socket", "source": "tested: tailscaled --tun=userspace-networking runs as a normal user"},
+  {"name": "built-in network proxy port", "group": "network", "value": 41077, "estimated": true},
+  {"name": "guest entrance port offset", "group": "network", "value": 10000, "estimated": true},
+  {"name": "invite key lifetime", "group": "network", "value": 7, "unit": "days, single use", "estimated": true},
+  {"name": "default access", "group": "security", "value": "private network only", "estimated": true},
+  {"name": "private network ranges", "group": "security", "value": "100.64.0.0/10, fd7a:115c:a1e0::/48, loopback", "source": "Tailscale address ranges"},
+  {"name": "router port opening allowed", "group": "security", "value": "internet mode only", "estimated": true},
+  {"name": "secure web ports", "group": "security", "value": "443, 8443, 10000", "source": "Tailscale Serve allowed HTTPS ports"},
+  {"name": "test person echo delay", "group": "testing", "value": 1000, "unit": "ms", "estimated": true},
+  {"name": "screen picker time limit", "group": "streaming", "value": 180, "unit": "s", "estimated": true},
+  {"name": "sound through host when sandboxed", "group": "voice", "value": true, "source": "measured: sandbox pulsesrc 'Connection refused', host OK"},
+  {"name": "account number length", "group": "accounts", "value": 16, "unit": "digits", "estimated": true},
+  {"name": "web stream pictures", "group": "web", "value": 12, "unit": "per second", "estimated": true},
+  {"name": "web stream picture quality", "group": "web", "value": 70, "unit": "jpeg quality", "estimated": true},
+  {"name": "web voice sample rate", "group": "web", "value": 16000, "unit": "Hz", "estimated": true},
+  {"name": "avatar size", "group": "profile", "value": 96, "unit": "px", "estimated": true},
+  {"name": "default voice channels", "group": "channels", "value": "Lounge, Gaming", "estimated": true},
+  {"name": "volume range", "group": "voice", "value": "0-200", "unit": "%", "estimated": true},
+  {"name": "protocol version", "group": "network", "value": 2, "estimated": true},
+  {
+   "name": "default port",
+   "group": "hosting",
+   "value": 7777,
+   "unit": "tcp port",
+   "estimated": true
+  },
+  {
+   "name": "host keeps running after window closes",
+   "group": "hosting",
+   "value": true,
+   "estimated": true
+  },
+  {
+   "name": "anyone can host their own server",
+   "group": "hosting",
+   "value": true,
+   "source": "person's request"
+  },
+  {
+   "name": "upnp lease",
+   "group": "hosting",
+   "value": 3600,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "longest message",
+   "group": "chat",
+   "value": 4000,
+   "unit": "characters",
+   "estimated": true
+  },
+  {
+   "name": "history sent on join",
+   "group": "chat",
+   "value": 150,
+   "unit": "messages per channel",
+   "estimated": true
+  },
+  {
+   "name": "largest file default",
+   "group": "files",
+   "value": 500,
+   "unit": "MB",
+   "estimated": true
+  },
+  {
+   "name": "file slice",
+   "group": "files",
+   "value": 256,
+   "unit": "KB",
+   "estimated": true
+  },
+  {
+   "name": "auto picture preview limit",
+   "group": "files",
+   "value": 25,
+   "unit": "MB",
+   "estimated": true
+  },
+  {
+   "name": "thumbnail size",
+   "group": "files",
+   "value": 480,
+   "unit": "px",
+   "estimated": true
+  },
+  {
+   "name": "resolutions",
+   "group": "streaming",
+   "value": "480p, 720p, 1080p, 1440p, source",
+   "estimated": true
+  },
+  {
+   "name": "frame rates",
+   "group": "streaming",
+   "value": "15, 30, 60",
+   "unit": "fps",
+   "estimated": true
+  },
+  {
+   "name": "bitrate min",
+   "group": "streaming",
+   "value": 1000,
+   "unit": "kbps",
+   "estimated": true
+  },
+  {
+   "name": "bitrate max",
+   "group": "streaming",
+   "value": 30000,
+   "unit": "kbps",
+   "estimated": true
+  },
+  {
+   "name": "default preset",
+   "group": "streaming",
+   "value": "1080p 60 fps 8000 kbps",
+   "estimated": true
+  },
+  {
+   "name": "key frame interval",
+   "group": "streaming",
+   "value": 2,
+   "unit": "s",
+   "estimated": true
+  },
+  {
+   "name": "still screen refresh",
+   "group": "streaming",
+   "value": 250,
+   "unit": "ms",
+   "estimated": true
+  },
+  {
+   "name": "encoder order",
+   "group": "streaming",
+   "value": "nvenc, vaapi, x264",
+   "source": "measured on this computer (gst benchmark)"
+  },
+  {
+   "name": "nvenc 1080p throughput",
+   "group": "streaming",
+   "value": 181,
+   "unit": "fps",
+   "source": "measured on this computer"
+  },
+  {
+   "name": "vaapi 1080p throughput",
+   "group": "streaming",
+   "value": 54,
+   "unit": "fps",
+   "source": "measured on this computer"
+  },
+  {
+   "name": "x264 1080p throughput",
+   "group": "streaming",
+   "value": 133,
+   "unit": "fps",
+   "source": "measured on this computer"
+  },
+  {
+   "name": "viewer backlog before skipping",
+   "group": "streaming",
+   "value": 6,
+   "unit": "MB",
+   "estimated": true
+  },
+  {
+   "name": "new viewer start cache",
+   "group": "streaming",
+   "value": 12,
+   "unit": "MB",
+   "estimated": true
+  },
+  {
+   "name": "voice sample rate",
+   "group": "voice",
+   "value": 48000,
+   "unit": "Hz",
+   "estimated": true
+  },
+  {
+   "name": "voice frame",
+   "group": "voice",
+   "value": 20,
+   "unit": "ms",
+   "estimated": true
+  },
+  {
+   "name": "voice bitrate",
+   "group": "voice",
+   "value": 64,
+   "unit": "kbps",
+   "estimated": true
+  },
+  {
+   "name": "noise gate default",
+   "group": "voice",
+   "value": -50,
+   "unit": "dBFS",
+   "estimated": true
+  },
+  {
+   "name": "noise gate hold",
+   "group": "voice",
+   "value": 400,
+   "unit": "ms",
+   "estimated": true
+  },
+  {
+   "name": "jitter buffer max",
+   "group": "voice",
+   "value": 160,
+   "unit": "ms",
+   "estimated": true
+  },
+  {
+   "name": "updater only in package",
+   "group": "original",
+   "value": true,
+   "source": "native_strings_find ev_fc3fb315140fe0f6659342f0f8037cb5a7d6d9d7b57966c35e0f0a4e5aeab4c8"
+  },
+  {
+   "name": "config folder order",
+   "group": "launcher",
+   "value": "XDG_CONFIG_HOME, then HOME/.config",
+   "source": "function 0x1503a"
+  },
+  {
+   "name": "no-gui flag runs host only",
+   "group": "launcher",
+   "value": true,
+   "source": "function 0x1503a (isatty(1) -> --no-gui)"
+  },
+  {
+   "name": "failure exit code",
+   "group": "launcher",
+   "value": 2,
+   "source": "function 0x1503a"
+  },
+  {
+   "name": "log file mode",
+   "group": "launcher",
+   "value": "0666",
+   "source": "function 0x1503a (0x1b6)"
+  },
+  {
+   "name": "progress denominator floor",
+   "group": "transfers",
+   "value": 1.0,
+   "source": "function 0x294fae (constant 0x6f5e0)"
+  },
+  {
+   "name": "progress never decreases",
+   "group": "transfers",
+   "value": true,
+   "source": "function 0x294fae (max with previous)"
+  },
+  {
+   "name": "failure screen buttons",
+   "group": "transfers",
+   "value": "Retry, Cancel",
+   "source": "function 0x282772"
+  },
+  {
+   "name": "progress maximum",
+   "group": "transfers",
+   "value": 100.0,
+   "unit": "%",
+   "source": "function 0x282772 (0x4059000000000000)"
+  }
+ ]
+}

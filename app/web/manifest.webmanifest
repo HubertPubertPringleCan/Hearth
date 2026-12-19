@@ -1,0 +1,14 @@
+{
+  "name": "Hearth",
+  "short_name": "Hearth",
+  "description": "Chat, calls and screen sharing on your own server",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1c1d21",
+  "theme_color": "#1c1d21",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

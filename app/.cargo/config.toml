@@ -1,0 +1,6 @@
+[target.x86_64-unknown-linux-gnu]
+linker = "tools/cc-wrap.sh"
+
+[env]
+# Keep the compiler's temporary files inside the project so a host linker can see them.
+TMPDIR = { value = ".cargo", relative = true }

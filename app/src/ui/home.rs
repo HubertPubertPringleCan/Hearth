@@ -1,0 +1,725 @@
+//! Home: the server rail, hosting (several servers per computer) and joining.
+
+use super::*;
+use crate::server::ServerConfig;
+use egui::{Align, Key, Layout, Rect, TextEdit};
+
+impl HearthApp {
+    pub(super) fn rail(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.vertical_centered(|ui| {
+            ui.add_space(4.0);
+            if logo(ui, 48.0).on_hover_text("Home: host or join a server").clicked() {
+                self.disconnect();
+            }
+            ui.add_space(6.0);
+            let (r, _) = ui.allocate_exact_size(vec2(32.0, 2.0), Sense::hover());
+            ui.painter().rect_filled(r, CornerRadius::same(1), C_INPUT);
+            ui.add_space(6.0);
+            let current = self.client.as_ref().map(|c| c.addr.clone());
+            let saved = self.settings.saved.clone();
+            for s in saved {
+                let selected = current.as_deref() == Some(s.addr.as_str());
+                let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+                let radius = if selected || resp.hovered() { 14 } else { 24 };
+                let fill = if selected { C_ACCENT } else if resp.hovered() { C_HOVER } else { C_CARD };
+                ui.painter().rect_filled(rect, CornerRadius::same(radius), fill);
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&s.label), FontId::proportional(16.0), C_TEXT);
+                if selected {
+                    let bar = Rect::from_min_size(rect.left_top() + vec2(-12.0, 8.0), vec2(4.0, 32.0));
+                    ui.painter().rect_filled(bar, CornerRadius::same(2), Color32::WHITE);
+                }
+                let resp = resp.on_hover_text(format!("{}\n{}", s.label, s.addr));
+                if resp.clicked() && !selected {
+                    self.connect(&ctx, s.addr.clone(), s.password.clone());
+                }
+                resp.context_menu(|ui| {
+                    if ui.button("Forget this server").clicked() {
+                        self.settings.saved.retain(|x| x.addr != s.addr);
+                        self.settings.save();
+                        ui.close();
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+            let fill = if resp.hovered() { C_GREEN } else { C_CARD };
+            ui.painter().rect_filled(rect, CornerRadius::same(if resp.hovered() { 14 } else { 24 }), fill);
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "+",
+                FontId::proportional(24.0),
+                if resp.hovered() { Color32::WHITE } else { C_GREEN },
+            );
+            if resp.on_hover_text("Host or join another server").clicked() {
+                self.disconnect();
+            }
+        });
+    }
+
+    pub(super) fn home(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            ui.add_space(30.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Hearth").size(40.0).strong().color(C_TEXT));
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Your own place to talk, share files and stream your screen, hosted right on this computer.")
+                        .size(15.0)
+                        .color(C_MUTED),
+                );
+            });
+            ui.add_space(20.0);
+            let width = ui.available_width().min(1000.0);
+            let two_columns = width > 780.0;
+            let card_w = if two_columns { (width - 24.0) / 2.0 } else { width };
+            let left_pad = ((ui.available_width() - width) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(left_pad);
+                ui.allocate_ui_with_layout(vec2(width, 10.0), Layout::top_down(Align::Min), |ui| self.hearth_network_card(ui, &ctx, width));
+            });
+            ui.add_space(20.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(left_pad);
+                if two_columns {
+                    ui.allocate_ui_with_layout(vec2(card_w, 10.0), Layout::top_down(Align::Min), |ui| self.host_card(ui, &ctx, card_w));
+                    ui.add_space(24.0);
+                    ui.allocate_ui_with_layout(vec2(card_w, 10.0), Layout::top_down(Align::Min), |ui| self.join_card(ui, &ctx, card_w));
+                } else {
+                    ui.vertical(|ui| {
+                        self.host_card(ui, &ctx, card_w);
+                        ui.add_space(16.0);
+                        self.join_card(ui, &ctx, card_w);
+                    });
+                }
+            });
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(width);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Anyone with Hearth can host their own servers or join someone else's. Hosts keep running after you close \
+                             this window. With the private network, nothing on your computer is open to the internet.",
+                        )
+                        .size(12.5)
+                        .color(C_MUTED),
+                    )
+                    .wrap(),
+                );
+            });
+            ui.add_space(24.0);
+        });
+    }
+
+    fn host_card(&mut self, ui: &mut Ui, ctx: &egui::Context, w: f32) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(w - 40.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("🖥  Your servers").size(20.0).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("+ Host another").on_hover_text("Run another server on this computer").clicked() {
+                        let port = self.settings.hosted.iter().map(|h| h.port).max().unwrap_or(DEFAULT_PORT - 1) + 1;
+                        let cfg = ServerConfig {
+                            name: format!("Server {}", self.settings.hosted.len() + 1),
+                            port,
+                            data_dir: hosting::new_server_dir(),
+                            ..Default::default()
+                        };
+                        self.host_edit = Some((usize::MAX, cfg, false));
+                    }
+                });
+            });
+            ui.label(RichText::new("Each one runs quietly in the background and keeps going after you close this window.").color(C_MUTED));
+            ui.add_space(8.0);
+            let hosted = self.settings.hosted.clone();
+            for (i, cfg) in hosted.iter().enumerate() {
+                let status = self.host_status.get(i).cloned().flatten();
+                self.host_row(ui, ctx, i, cfg, status);
+                ui.add_space(8.0);
+            }
+            if self.settings.hosted.is_empty() {
+                ui.label(RichText::new("No servers yet. Press \"+ Host another\" to make one.").color(C_MUTED));
+            }
+            self.leftover_hosts(ui);
+            if let Some(e) = &self.host_error {
+                ui.label(RichText::new(e).color(C_LIVE));
+            }
+        });
+    }
+
+    /// Hearth servers still running on this computer that aren't in the list (left over from
+    /// a removed server or another copy of the app): stop them to free their ports.
+    fn leftover_hosts(&mut self, ui: &mut Ui) {
+        let running = self.running_hosts.lock().unwrap().clone();
+        let leftovers: Vec<_> = running
+            .into_iter()
+            .filter(|h| {
+                !self.settings.hosted.iter().any(|c| {
+                    h.data_dir.as_ref().map_or(false, |d| d == &c.data_dir)
+                        || (h.port == Some(c.port) && self.host_status.iter().flatten().any(|s| s.port == c.port && s.pid as i32 == h.pid))
+                })
+            })
+            .collect();
+        if leftovers.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        Frame::new().fill(Color32::from_rgb(0x33, 0x2a, 0x1e)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Still running, but not in your list").strong().color(C_ACCENT));
+            ui.label(RichText::new("These keep their port busy. Stop them to free the port, or add them back.").size(11.5).color(C_MUTED));
+            for h in leftovers {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&h.name).strong());
+                    ui.label(RichText::new(h.port.map(|p| format!("port {p}")).unwrap_or_else(|| "port unknown".into())).size(12.0).color(C_MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("Stop and free the port").color(C_LIVE))).clicked() {
+                            let ok = match h.port {
+                                Some(p) => hosting::stop_port(p, Some(h.pid)),
+                                None => false,
+                            };
+                            self.toast(if ok {
+                                format!("Stopped \"{}\". Port {} is free.", h.name, h.port.unwrap_or(0))
+                            } else {
+                                format!("\"{}\" didn't stop.", h.name)
+                            });
+                            self.running_checked = None;
+                        }
+                        if let Some(dir) = &h.data_dir {
+                            let cfg: Option<ServerConfig> = std::fs::read_to_string(dir.join("server.json"))
+                                .ok()
+                                .and_then(|t| serde_json::from_str(&t).ok());
+                            if let Some(mut cfg) = cfg {
+                                if ui.button("Add back").clicked() {
+                                    cfg.data_dir = dir.clone();
+                                    if let Some(p) = h.port {
+                                        cfg.port = p;
+                                    }
+                                    self.settings.hosted.push(cfg);
+                                    self.settings.save();
+                                    self.host_status = self.settings.hosted.iter().map(hosting::status).collect();
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    /// "Remove this server?" with the choice to keep or delete its messages and files.
+    pub(super) fn host_remove_window(&mut self, ctx: &egui::Context) {
+        let Some((idx, mut delete_data)) = self.host_remove else { return };
+        let Some(cfg) = self.settings.hosted.get(idx).cloned() else {
+            self.host_remove = None;
+            return;
+        };
+        let mut open = true;
+        let mut confirm = false;
+        egui::Window::new("Remove server")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(RichText::new(format!("Remove \"{}\"?", cfg.name)).strong().size(16.0));
+                ui.label(format!(
+                    "The server stops, port {} is freed, and it won't start at log-in any more. People connected to it are disconnected.",
+                    cfg.port
+                ));
+                ui.checkbox(&mut delete_data, "Also delete its messages, pictures and files");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add(colored_button("Remove", C_LIVE)).clicked() {
+                        confirm = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.host_remove = None;
+                    }
+                });
+            });
+        if !open {
+            self.host_remove = None;
+            return;
+        }
+        if self.host_remove.is_some() {
+            self.host_remove = Some((idx, delete_data));
+        }
+        if confirm {
+            self.host_remove = None;
+            // Also drop its secure web address, if it had one.
+            if let Some(https) = crate::tailnet::serve_port(idx) {
+                if self.serve_urls.lock().unwrap().remove(&cfg.port).is_some() {
+                    std::thread::spawn(move || crate::tailnet::serve_off(https));
+                }
+            }
+            // Leave the server first if this window is connected to it.
+            if self.client.as_ref().map_or(false, |c| c.addr.ends_with(&format!(":{}", cfg.port))) {
+                self.disconnect();
+            }
+            {
+                let port = cfg.port;
+                std::thread::spawn(move || crate::mesh::unexpose(port));
+            }
+            match hosting::remove(&cfg, delete_data) {
+                Ok(msg) => {
+                    self.settings.hosted.remove(idx);
+                    let addr = format!("127.0.0.1:{}", cfg.port);
+                    self.settings.saved.retain(|s| s.addr != addr);
+                    self.settings.save();
+                    self.host_error = None;
+                    self.toast(msg);
+                }
+                Err(e) => self.host_error = Some(e),
+            }
+            self.host_status = self.settings.hosted.iter().map(hosting::status).collect();
+            self.running_checked = None;
+        }
+    }
+
+    fn host_row(&mut self, ui: &mut Ui, ctx: &egui::Context, i: usize, cfg: &ServerConfig, status: Option<ServerStatus>) {
+        let tail = self.tailnet.lock().unwrap().clone().filter(|t| t.connected());
+        let secure_url = self.serve_urls.lock().unwrap().get(&cfg.port).cloned();
+        Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&cfg.name).strong().size(16.0));
+                ui.label(RichText::new(format!("port {}", cfg.port)).color(C_MUTED).size(12.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (text, color) = if status.is_some() { ("Running", C_GREEN) } else { ("Stopped", C_MUTED) };
+                    ui.label(RichText::new(text).color(color).strong());
+                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 4.0, color);
+                });
+            });
+            let (lock, lock_color) = match cfg.access {
+                crate::server::Access::PrivateNetwork => ("🔒", C_GREEN),
+                crate::server::Access::HomeNetwork => ("🏠", C_ACCENT),
+                crate::server::Access::Internet => ("⚠", C_LIVE),
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(lock).color(lock_color));
+                ui.label(RichText::new(format!("Who can join: {}", cfg.access.label())).size(12.5).color(lock_color));
+            });
+            if cfg.access == crate::server::Access::PrivateNetwork && tail.is_none() {
+                ui.label(
+                    RichText::new("Connect the private network above so others can reach this server; until then only this computer can.")
+                        .size(11.5)
+                        .color(C_ACCENT),
+                );
+            }
+            if let Some(st) = &status {
+                let mut copied = Vec::new();
+                let copy_row = |ui: &mut Ui, label: &str, value: String, copied: &mut Vec<String>| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(label).color(C_MUTED).size(12.5));
+                        ui.label(RichText::new(&value).monospace().size(12.5));
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(value.clone());
+                            copied.push("Copied".into());
+                        }
+                    });
+                };
+                if let Some(ip) = self.mesh.lock().unwrap().as_ref().filter(|m| m.connected()).and_then(|m| m.ip.clone()) {
+                    copy_row(ui, "Hearth network:", format!("{ip}:{}", st.port), &mut copied);
+                }
+                if let Some(t) = &tail {
+                    let host = t.dns_name.clone().or(t.ipv4.clone()).unwrap_or_default();
+                    copy_row(ui, "Private address:", format!("{host}:{}", st.port), &mut copied);
+                    if let Some(u) = &secure_url {
+                        copy_row(ui, "Phones (secure):", u.clone(), &mut copied);
+                    }
+                }
+                if cfg.access != crate::server::Access::PrivateNetwork {
+                    let lan = format!("{}:{}", st.lan_ip, st.port);
+                    copy_row(ui, "Home network:", lan.clone(), &mut copied);
+                    copy_row(ui, "Phones at home:", format!("http://{lan}/"), &mut copied);
+                }
+                if cfg.access == crate::server::Access::Internet {
+                    match &st.public_ip {
+                        Some(ip) => copy_row(ui, "Internet:", format!("{ip}:{}", st.port), &mut copied),
+                        None => {
+                            let note = if st.upnp == "off" {
+                                format!("For the internet: forward port {} on your router, or turn on automatic forwarding.", st.port)
+                            } else {
+                                format!("Router forwarding: {}", st.upnp)
+                            };
+                            ui.label(RichText::new(note).color(C_MUTED).size(11.5));
+                        }
+                    }
+                    ui.label(
+                        RichText::new("Open to the internet: anyone can try to connect, and traffic isn't encrypted. A password is strongly advised; the private network is safer.")
+                            .size(11.5)
+                            .color(C_LIVE),
+                    );
+                }
+                for c in copied {
+                    self.toast(c);
+                }
+            }
+            if let (Some(st), true) = (&status, self.show_qr == Some(i)) {
+                Frame::new().fill(C_CARD).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                    ui.label(RichText::new("Check that other people can reach this server").strong());
+                    ui.horizontal_top(|ui| {
+                        if let Some(t) = &tail {
+                            let url = secure_url
+                                .clone()
+                                .unwrap_or_else(|| format!("http://{}:{}/", t.dns_name.clone().or(t.ipv4.clone()).unwrap_or_default(), st.port));
+                            ui.vertical(|ui| {
+                                qr_code(ui, &url, 130.0);
+                                ui.label(RichText::new("Private network").strong().size(12.0));
+                                ui.label(
+                                    RichText::new("On a phone with the Tailscale app signed in to your network (or shared with), scan this. Works from anywhere, even on mobile data.")
+                                        .size(11.0)
+                                        .color(C_MUTED),
+                                );
+                            });
+                            ui.add_space(10.0);
+                        }
+                        if cfg.access != crate::server::Access::PrivateNetwork {
+                            let lan = format!("http://{}:{}/", st.lan_ip, st.port);
+                            ui.vertical(|ui| {
+                                qr_code(ui, &lan, 130.0);
+                                ui.label(RichText::new("Same Wi-Fi").strong().size(12.0));
+                                ui.label(RichText::new("Scan with your phone's camera. If Hearth opens, people at home can join.").size(11.0).color(C_MUTED));
+                            });
+                        }
+                        if cfg.access == crate::server::Access::Internet {
+                            if let Some(ip) = &st.public_ip {
+                                ui.add_space(10.0);
+                                ui.vertical(|ui| {
+                                    qr_code(ui, &format!("http://{ip}:{}/", st.port), 130.0);
+                                    ui.label(RichText::new("Internet").strong().size(12.0));
+                                    ui.label(RichText::new("Turn Wi-Fi off on your phone, then scan.").size(11.0).color(C_MUTED));
+                                });
+                            }
+                        }
+                    });
+                    ui.label(
+                        RichText::new("Friends can also use \"Test connection\" on their Join card with your address before joining.")
+                            .size(11.0)
+                            .color(C_MUTED),
+                    );
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                if status.is_some() {
+                    if ui.add(accent_button("Open")).clicked() {
+                        let addr = format!("127.0.0.1:{}", cfg.port);
+                        self.settings.remember_server(&cfg.name, &addr, "");
+                        self.connect(ctx, addr, String::new());
+                    }
+                    if ui.button("Stop").clicked() {
+                        hosting::stop(cfg);
+                        if let Some(s) = self.host_status.get_mut(i) {
+                            *s = None;
+                        }
+                    }
+                } else if ui.add(accent_button("Start hosting")).clicked() {
+                    self.settings.save();
+                    match hosting::start(cfg) {
+                        Ok(()) => {
+                            self.host_error = None;
+                            if let Some(s) = self.host_status.get_mut(i) {
+                                *s = hosting::status(cfg);
+                            }
+                            let addr = format!("127.0.0.1:{}", cfg.port);
+                            self.settings.remember_server(&cfg.name, &addr, "");
+                            self.connect(ctx, addr, String::new());
+                        }
+                        Err(e) => self.host_error = Some(e),
+                    }
+                }
+                if status.is_some() && ui.add(accent_button("🔗 Invite")).on_hover_text("Make a code a friend pastes into Hearth to join").clicked() {
+                    self.open_invite(ctx, i);
+                }
+                if ui.button("⚙ Settings").clicked() {
+                    self.host_edit = Some((i, cfg.clone(), hosting::autostart_enabled(cfg)));
+                }
+                if status.is_some() {
+                    let open = self.show_qr == Some(i);
+                    if ui.add(egui::Button::new("📱 Test from your phone").selected(open)).clicked() {
+                        self.show_qr = if open { None } else { Some(i) };
+                    }
+                    if tail.is_some() {
+                        if let Some(https) = crate::tailnet::serve_port(i) {
+                            let port = cfg.port;
+                            if secure_url.is_none() {
+                                if ui
+                                    .button("🔒 Secure web address")
+                                    .on_hover_text("An https address on your private network, so phones can install Hearth as an app and use the microphone")
+                                    .clicked()
+                                {
+                                    let urls = self.serve_urls.clone();
+                                    self.tailnet_action(ctx, move || {
+                                        let u = crate::tailnet::serve_on(https, port)?;
+                                        urls.lock().unwrap().insert(port, u.clone());
+                                        Ok(format!("Secure address ready: {u}"))
+                                    });
+                                }
+                            } else if ui.button("Remove secure address").clicked() {
+                                let urls = self.serve_urls.clone();
+                                self.tailnet_action(ctx, move || {
+                                    crate::tailnet::serve_off(https);
+                                    urls.lock().unwrap().remove(&port);
+                                    Ok("Secure address removed".into())
+                                });
+                            }
+                        }
+                    }
+                }
+                if ui
+                    .add(egui::Button::new(RichText::new("🗑 Remove").color(C_LIVE)))
+                    .on_hover_text("Stop this server for good and free its port")
+                    .clicked()
+                {
+                    self.host_remove = Some((i, false));
+                }
+            });
+        });
+    }
+
+    /// Settings of a server hosted on this computer, including its port and who may join.
+    pub(super) fn host_edit_window(&mut self, ctx: &egui::Context) {
+        let Some((idx, mut cfg, mut autostart)) = self.host_edit.take() else { return };
+        let mut open = true;
+        let mut save = false;
+        let new = idx == usize::MAX;
+        egui::Window::new(if new { "Host another server" } else { "Server settings" })
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                egui::Grid::new("hostedit").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
+                    ui.label("Server name");
+                    ui.add(TextEdit::singleline(&mut cfg.name).desired_width(f32::INFINITY));
+                    ui.end_row();
+                    ui.label("Port");
+                    ui.add(egui::DragValue::new(&mut cfg.port).range(1024..=65535));
+                    ui.end_row();
+                    ui.label("Password");
+                    ui.add(TextEdit::singleline(&mut cfg.password).password(true).hint_text("optional").desired_width(f32::INFINITY));
+                    ui.end_row();
+                    ui.label("Largest file");
+                    ui.add(egui::DragValue::new(&mut cfg.max_upload_mb).range(1..=100_000).suffix(" MB"));
+                    ui.end_row();
+                });
+                ui.add_space(6.0);
+                section_label(ui, "WHO CAN JOIN");
+                use crate::server::Access;
+                ui.radio_value(&mut cfg.access, Access::PrivateNetwork, "🔒 Private network only (recommended)");
+                ui.label(RichText::new("    Only devices on your Tailscale network, or people you share this computer with. Nothing is open to the internet.").size(11.0).color(C_MUTED));
+                ui.radio_value(&mut cfg.access, Access::HomeNetwork, "🏠 Private network + home Wi-Fi");
+                ui.label(RichText::new("    Also devices connected to your home network.").size(11.0).color(C_MUTED));
+                ui.radio_value(&mut cfg.access, Access::Internet, "⚠ Anyone on the internet");
+                ui.label(RichText::new("    Needs an open port on your router. Anyone can try to connect: use a password.").size(11.0).color(C_MUTED));
+                if cfg.access == Access::Internet {
+                    ui.checkbox(&mut cfg.upnp, "Open the port on my router automatically (UPnP)");
+                    if cfg.password.is_empty() {
+                        ui.label(RichText::new("Set a password before opening this server to the internet.").color(C_LIVE));
+                    }
+                } else {
+                    cfg.upnp = false;
+                }
+                ui.checkbox(&mut autostart, "Start this server when I log in");
+                ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(C_MUTED));
+                let clash = self.settings.hosted.iter().enumerate().any(|(i, h)| i != idx && h.port == cfg.port);
+                if clash {
+                    ui.label(RichText::new("Another of your servers already uses this port.").color(C_LIVE));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let label = if new { "Add server" } else { "Save" };
+                    if ui.add_enabled(!clash, accent_button(label)).clicked() {
+                        save = true;
+                    }
+                    if !new {
+                        ui.label(RichText::new("A running server restarts to use the new settings.").size(11.5).color(C_MUTED));
+                    }
+                });
+            });
+        if save {
+            if new {
+                self.settings.hosted.push(cfg.clone());
+            } else if let Some(old) = self.settings.hosted.get(idx).cloned() {
+                self.settings.hosted[idx] = cfg.clone();
+                if hosting::status(&old).is_some() {
+                    if let Err(e) = hosting::restart(&old, &cfg) {
+                        self.host_error = Some(e);
+                    }
+                } else {
+                    let _ = hosting::write_config(&cfg);
+                }
+            }
+            if let Err(e) = hosting::set_autostart(autostart, &cfg) {
+                self.host_error = Some(e);
+            }
+            self.settings.save();
+            self.host_status = self.settings.hosted.iter().map(hosting::status).collect();
+        } else if open {
+            self.host_edit = Some((idx, cfg, autostart));
+        }
+    }
+
+    fn join_card(&mut self, ui: &mut Ui, ctx: &egui::Context, w: f32) {
+        card_frame().show(ui, |ui| {
+            ui.set_width(w - 40.0);
+            ui.label(RichText::new("🔗  Join a server").size(20.0).strong());
+            ui.label(RichText::new("Paste the invite code your friend sent (or their server address).").color(C_MUTED));
+            ui.add_space(10.0);
+            let mut go = false;
+            egui::Grid::new("joinform").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
+                ui.label("You");
+                ui.horizontal(|ui| {
+                    let p = self.settings.profile.clone();
+                    self.avatar(ui, &p, 26.0, 0.0);
+                    ui.label(RichText::new(&p.name).strong());
+                    if ui.small_button("Edit profile").clicked() {
+                        self.profile_draft = self.settings.profile.clone();
+                        self.settings_tab = SettingsTab::Profile;
+                        self.show_settings = true;
+                    }
+                });
+                ui.end_row();
+                ui.label("Address");
+                let r = ui.add(TextEdit::singleline(&mut self.join_addr).hint_text("invite code or address").desired_width(f32::INFINITY));
+                go |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.end_row();
+                ui.label("Password");
+                let r = ui.add(
+                    TextEdit::singleline(&mut self.join_password)
+                        .password(true)
+                        .hint_text("if the host set one")
+                        .desired_width(f32::INFINITY),
+                );
+                go |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.end_row();
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add(accent_button("Join").min_size(vec2(110.0, 34.0))).clicked() {
+                    go = true;
+                }
+                let busy = self.probe.as_ref().map_or(false, |p| p.lock().unwrap().is_none());
+                if ui
+                    .add_enabled(!busy && !self.join_addr.trim().is_empty(), egui::Button::new("Test connection").min_size(vec2(0.0, 34.0)))
+                    .on_hover_text("Check that a Hearth server answers at this address, without joining")
+                    .clicked()
+                {
+                    let cell = Arc::new(std::sync::Mutex::new(None));
+                    let (c2, addr, ctx2) = (cell.clone(), self.join_addr.trim().to_string(), ctx.clone());
+                    std::thread::spawn(move || {
+                        *c2.lock().unwrap() = Some(crate::client::probe(&addr));
+                        ctx2.request_repaint();
+                    });
+                    self.probe = Some(cell);
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+            if let Some(p) = &self.probe {
+                match p.lock().unwrap().as_ref() {
+                    Some(Ok(m)) => {
+                        ui.label(RichText::new(format!("✔ {m}")).color(C_GREEN).size(12.5));
+                    }
+                    Some(Err(e)) => {
+                        ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
+                    }
+                    None => {}
+                }
+            }
+            if let Some(inv) = crate::mesh::decode_invite(&self.join_addr) {
+                ui.label(RichText::new(format!("🔗 Invite to \"{}\": Join sets everything up, no sign-in needed.", inv.n)).color(C_GREEN).size(12.5));
+            }
+            if let Some(p) = self.mesh_progress.lock().unwrap().clone() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(p).color(C_ACCENT).size(12.5));
+                });
+            }
+            if go {
+                self.settings.save();
+                if let Some(inv) = crate::mesh::decode_invite(&self.join_addr) {
+                    self.accept_invite(ctx, inv);
+                } else {
+                    let (a, p) = (self.join_addr.clone(), self.join_password.clone());
+                    self.connect(ctx, a, p);
+                }
+            }
+            if !self.settings.saved.is_empty() {
+                ui.add_space(14.0);
+                section_label(ui, "SAVED SERVERS");
+                let saved = self.settings.saved.clone();
+                for s in saved.iter().rev().take(6) {
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), C_INPUT);
+                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&s.label), FontId::proportional(12.0), C_TEXT);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&s.label).strong());
+                            ui.label(RichText::new(&s.addr).size(11.5).color(C_MUTED));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("✖").on_hover_text("Forget").clicked() {
+                                self.settings.saved.retain(|x| x.addr != s.addr);
+                                self.settings.save();
+                            }
+                            if ui.button("Join").clicked() {
+                                self.connect(ctx, s.addr.clone(), s.password.clone());
+                            }
+                        });
+                    });
+                }
+            }
+        });
+    }
+
+    pub(super) fn connection_screen(&mut self, ui: &mut Ui, status: ConnStatus) {
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.3);
+                match status {
+                    ConnStatus::Connecting => {
+                        ui.spinner();
+                        ui.label(RichText::new("Connecting…").size(18.0));
+                        if let Some(c) = &self.client {
+                            ui.label(RichText::new(&c.addr).color(C_MUTED));
+                        }
+                    }
+                    ConnStatus::Failed(e) => {
+                        // Laid out like the original's paused screen (0x282772).
+                        let addr = self.client.as_ref().map(|c| c.addr.clone()).unwrap_or_default();
+                        ui.label(RichText::new("Connection paused").size(22.0).strong());
+                        ui.label(RichText::new(format!(
+                            "We couldn't stay connected to {addr}. Check your connection and that the host is running, then try again."
+                        )));
+                        ui.label(RichText::new(e).size(12.0).color(C_MUTED));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let w = 260.0;
+                            ui.add_space((ui.available_width() - w) / 2.0);
+                            if ui.add(accent_button("Retry").min_size(vec2(120.0, 32.0))).clicked() {
+                                if let Some(c) = &self.client {
+                                    let (a, p) = (c.addr.clone(), self.join_password.clone());
+                                    self.connect(&ctx, a, p);
+                                }
+                            }
+                            if ui.add(egui::Button::new("Cancel").min_size(vec2(120.0, 32.0))).clicked() {
+                                self.disconnect();
+                            }
+                        });
+                    }
+                    ConnStatus::Connected => {}
+                }
+            });
+        });
+    }
+}
