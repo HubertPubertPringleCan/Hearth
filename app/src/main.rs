@@ -197,6 +197,16 @@ fn main() {
         media::media_check();
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--capture-lab") {
+        let file = args.get(i + 1).cloned().unwrap_or_default();
+        let secs = args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(6);
+        media::capture_lab(&file, secs);
+        return;
+    }
+    if args.iter().any(|a| a == "--capture-check") {
+        media::capture_check();
+        return;
+    }
     if args.iter().any(|a| a == "--stream-bench") {
         media::stream_bench();
         return;

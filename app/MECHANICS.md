@@ -76,6 +76,10 @@ So every chat/stream value below was looked for in the code, not found, and is m
 | Colour | Every encoder is told BT.709 limited range; viewers convert with the same | rule |
 | Screen picture memory | Ordinary memory from PipeWire for every path (the processor can't read KDE's tiled graphics memory: "videoconvert: code not implemented") | measured here |
 | OpenGL check | The GL path must turn SMPTE bars into a real picture (brightness > 40), not just run; GStreamer's EGL gives black on NVIDIA driver 620, so GLX is used when it works | measured here |
+| Picture-rate limit | The desktop is asked for at most the chosen rate (`max-framerate` on the capture) instead of GStreamer's videorate, which held a 240 Hz screen to 60–80/s whatever it was set to; dropped if a desktop refuses it | measured here: exactly 60 / 120 / capture limit as asked |
+| Encoder thread | The queue that gives the encoder its own thread sits right after the copy into the encoder's memory, so the desktop gets its capture buffers back at once; a queue before the upload halved the rate (156 → 78/s) | measured here |
+| Real-screen limits | KDE on NVIDIA copies a 2560×1440 screen to ordinary memory at most ~156/s; NVENC straight from that keeps up (156–163/s). NVENC with GL shrinking to 1080p reaches 155/s or exactly half (78) from run to run; VA-API on the Radeon 610M manages 87/s | measured here (240 Hz screen, moving picture) |
+| Filler data | Padding units a CBR encoder adds (AMD: after about half its pictures) are dropped, not sent; they used to go out as extra empty pictures and inflated the picture rate by ~46 % | rule (unit-tested) |
 | Rate control | constant bitrate, no B-frames, zero-latency | estimated |
 | Sender backlog limit | about 1 s of video, at least 4 MB, then skip to next key frame | estimated |
 | Host per-viewer backlog | 16 MB, then skip that viewer to next key frame | estimated |

@@ -509,6 +509,13 @@ fn nvenc_props(w: u32, h: u32, q: &Quality) -> String {
     )
 }
 
+/// Where the encoder gets its own thread. It always sits right after the step that copies the
+/// screen picture into the encoder's own memory (upload, shrink or conversion), so the desktop's
+/// capture buffers are handed back at once. A queue any earlier holds those buffers while the
+/// encoder works and the desktop skips pictures: measured at 2560x1440 on a 240 Hz screen, a queue
+/// before the upload dropped the NVIDIA path from 156 to 78 pictures per second; after it, 153.
+const HANDOFF: &str = "queue max-size-buffers=2 leaky=downstream";
+
 fn encoder_part(kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
     #[allow(non_snake_case)]
     let THREADS = threads();
@@ -517,11 +524,11 @@ fn encoder_part(kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
     match kind {
         // One copy to the card; NVENC turns the screen's RGB into its own colour format in
         // hardware, so the processor does nothing but that copy.
-        EncoderKind::NvencCuda => format!("cudaupload ! {nv}", nv = nvenc_props(w, h, q)),
+        EncoderKind::NvencCuda => format!("cudaupload ! {HANDOFF} ! {nv}", nv = nvenc_props(w, h, q)),
         // The screen picture is uploaded to the graphics card, shrunk and turned into NV12 there,
         // and encoded there. The first conversion also gives a plain 2D texture to work on.
         EncoderKind::NvencGl => format!(
-            "glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D \
+            "glupload ! {HANDOFF} ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D \
              ! glcolorscale ! video/x-raw(memory:GLMemory),width={w},height={h},pixel-aspect-ratio=1/1 \
              ! glcolorconvert ! video/x-raw(memory:GLMemory),format=NV12,colorimetry=bt709 ! {nv}",
             nv = nvenc_props(w, h, q)
@@ -529,17 +536,17 @@ fn encoder_part(kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
         // Measured at 4K: one combined step on every processor core is faster than two.
         EncoderKind::Nvenc => format!(
             "videoconvertscale n-threads={THREADS} ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1,colorimetry=bt709 \
-             ! {nv}",
+             ! {HANDOFF} ! {nv}",
             nv = nvenc_props(w, h, q)
         ),
         // Scaling and colour conversion happen on the graphics chip.
         EncoderKind::Vaapi => format!(
             "videoconvert n-threads=4 ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={w},height={h},colorimetry=bt709 \
-             ! vah264enc bitrate={kbps} rate-control=cbr key-int-max={gop} b-frames=0 target-usage=6"
+             ! {HANDOFF} ! vah264enc bitrate={kbps} rate-control=cbr key-int-max={gop} b-frames=0 target-usage=6"
         ),
         EncoderKind::X264 => format!(
             "videoconvertscale n-threads={THREADS} ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1,colorimetry=bt709 \
-             ! x264enc bitrate={kbps} speed-preset=veryfast tune=zerolatency key-int-max={gop} bframes=0 threads=0"
+             ! {HANDOFF} ! x264enc bitrate={kbps} speed-preset=veryfast tune=zerolatency key-int-max={gop} bframes=0 threads=0"
         ),
     }
 }
@@ -565,14 +572,28 @@ fn capture_caps(kind: &EncoderKind) -> &'static str {
     "! video/x-raw"
 }
 
+/// The desktop is asked for at most the chosen pictures per second (it then skips the copies
+/// nobody wants). Cleared if a desktop refuses that request, so the stream still starts.
+static ASK_MAX_FRAMERATE: AtomicBool = AtomicBool::new(true);
+
+/// The picture rate limit. Measured on KDE at 240 Hz: asking the desktop for `max-framerate`
+/// gives exactly 60, 120 or 156 (the capture limit) as asked, at no cost; GStreamer's videorate
+/// gave 60–80 whatever it was set to, because it follows the stream's nominal 60/1 rate.
+fn rate_limit(fps: u32) -> String {
+    if ASK_MAX_FRAMERATE.load(Ordering::Relaxed) {
+        format!(",max-framerate={}/1", fps.max(1))
+    } else {
+        String::new()
+    }
+}
+
 fn sender_pipeline(target: &str, kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
     format!(
-        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time={STILL_REFRESH_MS} {mem} \
-         ! videorate max-rate={fps} ! queue max-size-buffers=2 leaky=downstream \
+        "pipewiresrc fd=3 {target} do-timestamp=true keepalive-time={STILL_REFRESH_MS} {mem}{rate} \
          ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 \
          ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
-        fps = q.fps.max(1),
         mem = capture_caps(kind),
+        rate = rate_limit(q.fps),
         enc = encoder_part(kind, w, h, q),
     )
 }
@@ -654,10 +675,13 @@ impl NalChunker {
         for pair in starts.windows(2) {
             let nal = &self.buf[pair[0]..pair[1]];
             let kind = nal.get(3).map(|b| b & 0x1f).unwrap_or(0);
-            if (kind == 7 || kind == 9) && !self.pending.is_empty() {
-                out(self.pending_key, std::mem::take(&mut self.pending));
-                self.pending_key = false;
+            // Filler data: padding a constant-bitrate encoder adds to reach its rate (the AMD
+            // encoder adds one after about half its pictures). Never sent: it would be wasted
+            // bandwidth, and it used to go out as an extra empty "picture".
+            if kind == 12 {
+                continue;
             }
+            // Everything before a picture's slice (delimiter, settings, extra info) travels with it.
             if kind == 7 {
                 self.pending_key = true;
             }
@@ -1086,6 +1110,16 @@ fn share_thread(
             Some(ShareCmd::Apply(q)) => {
                 quality = q;
                 skip_encoders.clear();
+                continue;
+            }
+            None if started.elapsed() < EARLY_EXIT
+                && !got_data.load(Ordering::Relaxed)
+                && ASK_MAX_FRAMERATE.load(Ordering::Relaxed)
+                && std::fs::read_to_string(&log).map_or(false, |t| t.contains("not-negotiated") || t.contains("not negotiated")) =>
+            {
+                // This desktop won't take a picture-rate limit: start again without one.
+                crate::settings::log_line("screen share: the desktop refused a picture-rate limit; sharing without one");
+                ASK_MAX_FRAMERATE.store(false, Ordering::Relaxed);
                 continue;
             }
             None if started.elapsed() < EARLY_EXIT && !got_data.load(Ordering::Relaxed) => {
@@ -1594,4 +1628,301 @@ pub fn stream_bench() {
         }
     }
     let _ = rt.block_on(picked.portal.session.close());
+}
+
+/// `hearth --capture-check`: after one pick, how many pictures per second the desktop delivers
+/// as ordinary memory and as graphics memory (DMA-BUF), and whether graphics memory turns into
+/// a real picture through OpenGL and the NVIDIA encoder.
+pub fn capture_check() {
+    let _ = wait_capabilities();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    println!("pick the screen with the moving picture…");
+    let picked = match rt.block_on(pick_screen(None, false, None)) {
+        Ok(p) => p,
+        Err(e) => return println!("picker: {e}"),
+    };
+    let target = pw_target(picked.node, picked.serial);
+    let (w, h) = output_size(picked.source, 1080);
+    let tests: Vec<(&str, String, bool)> = vec![
+        ("ordinary memory, no work", format!("pipewiresrc fd=3 {target} ! video/x-raw ! fakesink sync=false"), false),
+        ("graphics memory, no work", format!("pipewiresrc fd=3 {target} ! video/x-raw(memory:DMABuf) ! fakesink sync=false"), false),
+        (
+            "graphics memory -> GL (EGL) -> NVENC",
+            format!(
+                "pipewiresrc fd=3 {target} ! video/x-raw(memory:DMABuf) ! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=RGBA,texture-target=2D \
+                 ! glcolorscale ! video/x-raw(memory:GLMemory),width={w},height={h} ! nvh264enc preset=p1 ! h264parse ! avdec_h264 ! videoconvert ! videoscale \
+                 ! video/x-raw,format=GRAY8,width=64,height=36 ! fdsink fd=1 sync=false"
+            ),
+            true,
+        ),
+    ];
+    for (name, pipe, picture) in tests {
+        let fd = match rt.block_on(picked.portal.proxy.open_pipe_wire_remote(&picked.portal.session, Default::default())) {
+            Ok(fd) => fd,
+            Err(e) => return println!("open screen: {e}"),
+        };
+        let log = crate::settings::config_dir().join("capture-check.log");
+        // Count pictures with an identity element's handoff… simplest: gst's own fps counter.
+        let pipe = if picture {
+            pipe
+        } else {
+            pipe.replace("fakesink sync=false", "fpsdisplaysink video-sink=fakesink text-overlay=false sync=false fps-update-interval=1000 -v")
+        };
+        let mut argv = gst_tool("gst-launch-1.0", true, false).unwrap();
+        let mut cmd = Command::new(argv.remove(0));
+        cmd.args(argv).args(pipe.split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped());
+        match std::fs::File::create(&log) {
+            Ok(f) => cmd.stderr(f),
+            Err(_) => cmd.stderr(Stdio::null()),
+        };
+        let raw = fd.as_raw_fd();
+        unsafe {
+            cmd.pre_exec(move || {
+                if raw != 3 && libc::dup2(raw, 3) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let flags = libc::fcntl(3, libc::F_GETFD);
+                libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+                Ok(())
+            });
+        }
+        let Ok(mut child) = cmd.spawn() else { continue };
+        drop(fd);
+        let mut out = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = out.read_to_end(&mut all);
+            all
+        });
+        std::thread::sleep(Duration::from_secs(8));
+        let _ = child.kill();
+        let _ = child.wait();
+        let all = reader.join().unwrap_or_default();
+        if picture {
+            let n = all.len() / (64 * 36);
+            let bright = if n > 0 { all[(n - 1) * 2304..n * 2304].iter().map(|&b| b as u32).sum::<u32>() / 2304 } else { 0 };
+            println!(
+                "{name}: {:.0} pictures/s, brightness {bright} ({}){}",
+                n as f32 / 8.0,
+                if n == 0 { "nothing came out" } else if bright > 20 { "real picture" } else { "BLACK" },
+                if n == 0 { format!(" — {}", last_log_line(&log).unwrap_or_default()) } else { String::new() }
+            );
+        } else {
+            let text = String::from_utf8_lossy(&all);
+            let avg = text
+                .lines()
+                .filter_map(|l| l.split("average: ").nth(1))
+                .filter_map(|v| v.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?.parse::<f32>().ok())
+                .last();
+            match avg {
+                Some(a) => println!("{name}: {a:.0} pictures/s"),
+                None => println!("{name}: no pictures — {}", last_log_line(&log).unwrap_or_default()),
+            }
+        }
+    }
+    let _ = rt.block_on(picked.portal.session.close());
+}
+
+/// `hearth --capture-lab FILE [SECONDS]`: run screen-capture pipelines listed in FILE, one per
+/// line as `name | raw|h264 | pipeline`, where the pipeline may use {target}, {w} and {h}. "raw"
+/// pipelines end in a sink that is replaced by a frame counter; "h264" pipelines end in an encoder
+/// whose output is counted picture by picture. The screen is picked once and remembered (in the
+/// config folder) so later runs need no picker. Prints pictures per second and processor load.
+pub fn capture_lab(file: &str, secs: u64) {
+    let _ = wait_capabilities();
+    let Ok(text) = std::fs::read_to_string(file) else { return println!("can't read {file}") };
+    let token_path = crate::settings::config_dir().join("lab-screen-token");
+    let token = std::fs::read_to_string(&token_path).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    if token.is_none() {
+        println!("pick the screen to test (remembered for later runs)…");
+    }
+    let picked = match rt.block_on(pick_screen(token.as_deref(), true, None)) {
+        Ok(p) => p,
+        Err(e) => return println!("picker: {e}"),
+    };
+    let _ = std::fs::create_dir_all(crate::settings::config_dir());
+    match &picked.token {
+        Some(t) => {
+            let _ = std::fs::write(&token_path, t);
+        }
+        None => {
+            let _ = std::fs::remove_file(&token_path);
+        }
+    }
+    let target = pw_target(picked.node, picked.serial);
+    let (w, h) = output_size(picked.source, 1080);
+    println!("screen {}x{} ({}), {secs} s per test", picked.source.0, picked.source.1, if token.is_some() { "remembered" } else { "picked" });
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let parts: Vec<&str> = line.splitn(3, '|').map(str::trim).collect();
+        let [name, mode, pipe] = parts[..] else { continue };
+        let mut pipe = pipe.replace("{target}", &target).replace("{w}", &w.to_string()).replace("{h}", &h.to_string());
+        // "hearth | ENCODER HEIGHT FPS KBPS": Hearth's own sender pipeline, exactly as shipped.
+        let hearth = mode == "hearth";
+        if hearth {
+            let f: Vec<&str> = pipe.split_whitespace().collect();
+            let (Some(kind), Some(height), Some(fps), Some(kbps)) = (
+                f.first().and_then(|k| EncoderKind::from_id(k)),
+                f.get(1).and_then(|v| v.parse().ok()),
+                f.get(2).and_then(|v| v.parse().ok()),
+                f.get(3).and_then(|v| v.parse().ok()),
+            ) else {
+                continue;
+            };
+            let q = Quality { height, fps, kbps, encoder: kind.id().into() };
+            let (ow, oh) = output_size(picked.source, height);
+            pipe = sender_pipeline(&target, &kind, ow, oh, &q);
+        }
+        let raw = mode == "raw";
+        // "count": every buffer reaching the end prints one line; exact for bare capture.
+        let counting = mode == "count";
+        if hearth {
+        } else if counting {
+            pipe.push_str(" ! videoscale method=0 ! video/x-raw,format=BGRx,width=16,height=16 ! fdsink fd=1 sync=false");
+        } else if raw {
+            pipe.push_str(" ! fpsdisplaysink video-sink=fakesink text-overlay=false sync=false fps-update-interval=500");
+        } else {
+            pipe.push_str(" ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false");
+        }
+        let fd = match rt.block_on(picked.portal.proxy.open_pipe_wire_remote(&picked.portal.session, Default::default())) {
+            Ok(fd) => fd,
+            Err(e) => return println!("open screen: {e}"),
+        };
+        let log = crate::settings::config_dir().join("capture-lab.log");
+        // Graphics-memory (DMA-BUF) tests need EGL, the only GL platform that can import it.
+        let env = if pipe.contains("glupload") && !pipe.contains("memory:DMABuf") && std::env::var_os("HEARTH_LAB_OWN_GL").is_none() {
+            gl_env_for_pipelines()
+        } else {
+            Vec::new()
+        };
+        let mut cmd = Command::new("gst-launch-1.0");
+        if raw {
+            cmd.arg("-v");
+        }
+        if !raw {
+            cmd.arg("-q");
+        }
+        let mut tiny_bytes = 0u64;
+        let _ = &mut tiny_bytes;
+        cmd.args(pipe.split_whitespace()).stdin(Stdio::null()).stdout(Stdio::piped());
+        cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        match std::fs::File::create(&log) {
+            Ok(f) => cmd.stderr(f),
+            Err(_) => cmd.stderr(Stdio::null()),
+        };
+        let rawfd = fd.as_raw_fd();
+        unsafe {
+            cmd.pre_exec(move || {
+                if rawfd != 3 && libc::dup2(rawfd, 3) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let flags = libc::fcntl(3, libc::F_GETFD);
+                libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+                Ok(())
+            });
+        }
+        let Ok(mut child) = cmd.spawn() else { continue };
+        drop(fd);
+        let pid = child.id();
+        let mut out = child.stdout.take().unwrap();
+        let count = Arc::new(AtomicU64::new(0));
+        let last_avg = Arc::new(Mutex::new(None::<f32>));
+        let (c2, a2) = (count.clone(), last_avg.clone());
+        let reader = std::thread::spawn(move || {
+            let mut chunker = NalChunker::default();
+            let mut buf = vec![0u8; 256 * 1024];
+            let mut text = String::new();
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if counting {
+                    // Count bytes; pictures = bytes / 1024 (16 x 16 x 4).
+                    c2.fetch_add(n as u64, Ordering::Relaxed);
+                } else if raw {
+                    text.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    // "current: X" of the last report.
+                    if let Some(v) = text.rsplit("current: ").next().and_then(|v| v.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?.parse::<f32>().ok()) {
+                        *a2.lock().unwrap() = Some(v);
+                    }
+                    if text.len() > 65536 {
+                        text.drain(..32768);
+                    }
+                } else {
+                    chunker.feed(&buf[..n], &mut |_k, _d| {
+                        c2.fetch_add(1, Ordering::Relaxed);
+                    });
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        let (c0, t0, cpu0) = (count.load(Ordering::Relaxed), Instant::now(), cpu_ticks(pid));
+        let mut raw_samples = Vec::new();
+        while t0.elapsed() < Duration::from_secs(secs) {
+            std::thread::sleep(Duration::from_millis(500));
+            if let Some(v) = *last_avg.lock().unwrap() {
+                raw_samples.push(v);
+            }
+        }
+        let el = t0.elapsed().as_secs_f64();
+        let (c1, cpu1) = (count.load(Ordering::Relaxed), cpu_ticks(pid));
+        let alive = matches!(child.try_wait(), Ok(None));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = reader.join();
+        let cpu = match (cpu0, cpu1) {
+            (Some(a), Some(b)) => format!("{:.0}%", (b - a) as f64 / ticks / el * 100.0),
+            _ => "?".into(),
+        };
+        let (c0, c1) = if counting { (c0 / 1024, c1 / 1024) } else { (c0, c1) };
+        let fps = if raw {
+            (!raw_samples.is_empty()).then(|| raw_samples.iter().sum::<f32>() as f64 / raw_samples.len() as f64)
+        } else {
+            (c1 > c0).then(|| (c1 - c0) as f64 / el)
+        };
+        match fps {
+            Some(f) => println!("{name:<34} {f:>6.0} pictures/s   cpu {cpu}{}", if alive { "" } else { "  (ended early)" }),
+            None => println!("{name:<34} FAILED: {}", last_log_line(&log).unwrap_or_else(|| "no pictures".into())),
+        }
+    }
+    let _ = rt.block_on(picked.portal.session.close());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NalChunker;
+
+    fn nal(kind: u8, len: usize) -> Vec<u8> {
+        let mut v = vec![0, 0, 0, 1, kind];
+        v.resize(4 + len, 0xAB);
+        v
+    }
+
+    /// The AMD encoder's stream: delimiter, settings, key slice, then delimiter + slice + filler.
+    #[test]
+    fn filler_and_delimiters_make_no_extra_pictures() {
+        let mut stream = Vec::new();
+        for k in [9, 7, 8, 5] {
+            stream.extend(nal(k, 20));
+        }
+        for i in 0..10 {
+            stream.extend(nal(9, 2));
+            stream.extend(nal(1, 50));
+            if i % 2 == 0 {
+                stream.extend(nal(12, 300));
+            }
+        }
+        stream.extend(nal(9, 2)); // the next picture's start ends the last one
+        let mut pictures = Vec::new();
+        let mut c = NalChunker::default();
+        for piece in stream.chunks(37) {
+            c.feed(piece, &mut |key, data| pictures.push((key, data)));
+        }
+        assert_eq!(pictures.len(), 11, "one per slice");
+        assert!(pictures[0].0, "settings + key slice is a key picture");
+        assert!(pictures[1..].iter().all(|(key, _)| !key));
+        assert!(pictures.iter().all(|(_, d)| !d.windows(4).any(|w| w == [0, 0, 1, 12])), "no filler sent");
+        assert!(pictures[1].1.starts_with(&[0, 0, 1, 9]), "delimiter travels with its picture");
+    }
 }
