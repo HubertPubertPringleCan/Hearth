@@ -653,6 +653,7 @@ fn handle_native(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> io
             let _ = w.shutdown(std::net::Shutdown::Both);
         });
     }
+    let _closer = crate::proto::CloseOnDrop(outbox.clone());
     let mut reader = BufReader::with_capacity(256 * 1024, stream.try_clone()?);
     let (kind, body) = read_packet(&mut reader)?;
     stream.set_read_timeout(None)?;

@@ -286,6 +286,7 @@ fn websocket(state: Arc<Mutex<State>>, stream: TcpStream, mut reader: BufReader<
             let _ = bw.get_ref().shutdown(std::net::Shutdown::Both);
         });
     }
+    let _closer = crate::proto::CloseOnDrop(outbox.clone());
 
     // The first message introduces the member.
     let (op, data) = ws_read(&mut reader)?;

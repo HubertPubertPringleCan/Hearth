@@ -14,9 +14,19 @@ fn in_sandbox() -> bool {
     Path::new("/.flatpak-info").exists()
 }
 
+/// Something is listening on this computer's `port`. It asks for the info page and hangs up:
+/// every Hearth version finishes such a request by itself, while a bare connect-and-hang-up
+/// left a thread behind in servers up to 1.0.3, and checks every few seconds wore them out.
 fn port_answers(port: u16) -> bool {
+    use std::io::Write;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
+    match TcpStream::connect_timeout(&addr, Duration::from_millis(150)) {
+        Ok(mut s) => {
+            let _ = s.write_all(b"GET /info HTTP/1.0\r\n\r\n");
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// The running host's report, or None when it isn't running.

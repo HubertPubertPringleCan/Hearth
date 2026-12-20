@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const DEFAULT_PORT: u16 = 7777;
@@ -289,6 +289,17 @@ struct OutboxInner {
 pub struct Outbox {
     inner: Mutex<OutboxInner>,
     cv: Condvar,
+}
+
+/// Closes an outbox when dropped, so a connection that ends any way at all (even before its
+/// hello) lets its sender thread finish and the socket close. Without it, every program that
+/// only checked the port left a thread and an open socket behind, until the server ran out.
+pub struct CloseOnDrop(pub Arc<Outbox>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 impl Outbox {
