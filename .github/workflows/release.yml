@@ -23,13 +23,20 @@ jobs:
       - name: Read the version
         id: version
         run: echo "v=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - name: Describe the release for Hearth's updater
+        env:
+          VERSION: ${{ steps.version.outputs.v }}
+        run: |
+          printf '{"version":"%s","url":"Hearth-Linux-x86_64.AppImage","sha256":"%s","size":%s}\n' \
+            "$VERSION" "$(sha256sum Hearth-Linux-x86_64.AppImage | cut -d' ' -f1)" "$(stat -c%s Hearth-Linux-x86_64.AppImage)" > latest.json
+          cat latest.json
       - name: Publish rolling "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.v }}
         run: |
           gh release delete latest --cleanup-tag --yes || true
-          gh release create latest Hearth-Linux-x86_64.AppImage \
+          gh release create latest Hearth-Linux-x86_64.AppImage latest.json \
             --title "Hearth $VERSION for Linux (latest)" \
             --notes "Hearth $VERSION, Linux x86_64 AppImage, built from commit ${GITHUB_SHA::7}. Make it executable (chmod +x) and run it." \
             --latest

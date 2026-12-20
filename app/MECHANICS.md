@@ -138,6 +138,7 @@ NVENC 181 fps (~2 s CPU), VA-API 54 fps (~1.2 s CPU, lightest on the processor),
 | File picker | Opened on top of Hearth's window; failures shown instead of ignored; a new press always opens a new picker | rule |
 | Channel list | Drag its edge: 180–480 px (260 default), remembered; the chat keeps at least 340 px, so in a small window the list gives way first and grows back when the window does; smallest window 640×480 | person's request |
 | Version | Shown on the home screen and in Settings; every published update raises it (1.0.0 first, then 1.0.1, …) | person's request |
+| Updates | Each release carries `latest.json` (version, size, SHA-256). Hearth reads it 15 s after starting and every 6 hours (Settings → Updates: on by default, "Check now"). A newer AppImage is downloaded beside the running one, must match the SHA-256 and answer `--version` with the expected version, then replaces it; a bar offers "Restart now" (otherwise it starts next time). Copies that aren't a writable AppImage only point to the download page | person's request |
 
 ## Wire format
 `[u32 length][u8 kind][body]`; kind 0 JSON, 1 video, 2 voice, 3 file data. Three priority lanes

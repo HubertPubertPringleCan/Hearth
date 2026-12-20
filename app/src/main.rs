@@ -17,6 +17,7 @@ mod tailnet;
 mod testbot;
 mod dnd;
 mod tray;
+mod update;
 mod ui;
 mod web;
 
@@ -134,6 +135,8 @@ fn run_server_cli(args: &[String]) -> std::io::Result<()> {
 }
 
 fn main() {
+    // Started by an update: let the old copy finish quitting first.
+    update::wait_for_old_copy();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         usage();

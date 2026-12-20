@@ -7,6 +7,7 @@ mod meshui;
 mod network;
 mod server;
 mod soundboard;
+mod updates;
 mod video;
 mod windows;
 
@@ -243,6 +244,7 @@ pub enum SettingsTab {
     Soundboard,
     Notifications,
     Streaming,
+    Updates,
 }
 
 struct Toast {
@@ -309,6 +311,11 @@ pub struct HearthApp {
     pending_sound: Option<crate::settings::SoundClip>,
     /// Which soundboard menu is open (true: the call screen's labelled button).
     board_open: Option<bool>,
+    update: Arc<std::sync::Mutex<updates::UpdateState>>,
+    update_checked: Option<Instant>,
+    started: Instant,
+    /// "Later" was pressed on the update bar.
+    update_dismissed: bool,
     /// A sound being listened to in Settings, and its file.
     sound_preview: Option<(std::process::Child, String)>,
     picking_avatar: Option<Receiver<Result<Vec<PathBuf>, String>>>,
@@ -465,6 +472,10 @@ impl HearthApp {
             test_play: None,
             pending_sound: None,
             board_open: None,
+            update: Arc::new(std::sync::Mutex::new(updates::UpdateState::Idle)),
+            update_checked: None,
+            started: Instant::now(),
+            update_dismissed: false,
             sound_preview: None,
             picking_avatar: None,
             window_handles: None,
@@ -538,6 +549,10 @@ impl HearthApp {
             Ok("soundboard") => {
                 app.show_settings = true;
                 app.settings_tab = SettingsTab::Soundboard;
+            }
+            Ok("updates") => {
+                app.show_settings = true;
+                app.settings_tab = SettingsTab::Updates;
             }
             _ => {}
         }
@@ -1263,6 +1278,7 @@ impl eframe::App for HearthApp {
         }
         self.upkeep(&ctx);
         self.soundboard_upkeep(&ctx);
+        self.update_upkeep(&ctx);
         if let Some((f, i)) = self.test_play {
             if self.frames >= f {
                 self.test_play = None;
@@ -1275,6 +1291,7 @@ impl eframe::App for HearthApp {
         let status = self.client.as_ref().map(|c| c.status());
         let full = self.theater && self.view == MainView::Stage;
         if !full {
+            self.update_bar(ui);
             egui::Panel::left("rail")
                 .exact_size(72.0)
                 .resizable(false)

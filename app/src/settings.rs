@@ -61,6 +61,8 @@ pub struct Settings {
     pub sound_volume: f32,
     /// Hosted servers were set to start with the computer (done once, version 1.0.1).
     pub autostart_set_up: bool,
+    /// Look for new versions and download them by themselves.
+    pub auto_update: bool,
     pub restore_token: Option<String>,
     /// Optional open-source coordination server (Headscale) for the private network.
     pub tailnet_login_server: String,
@@ -118,6 +120,7 @@ impl Default for Settings {
             sounds: Vec::new(),
             sound_volume: 0.8,
             autostart_set_up: false,
+            auto_update: true,
             restore_token: None,
             tailnet_login_server: String::new(),
             tailnet_api_token: String::new(),
