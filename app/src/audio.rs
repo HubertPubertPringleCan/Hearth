@@ -30,7 +30,12 @@ pub struct VoiceSettings {
     pub out_volume: f32,
     pub muted: bool,
     pub deafened: bool,
+    /// Soundboard volume, 1.0 = 100 %.
+    pub board_volume: f32,
 }
+
+/// The mixer source your own soundboard sounds play through, so you hear them too.
+const BOARD_SOURCE: SourceKey = (u32::MAX, false);
 
 /// One sound source: a person's voice (stream = false) or their screen's sound.
 pub type SourceKey = (u32, bool);
@@ -76,6 +81,8 @@ pub struct AudioEngine {
     children: Arc<Mutex<Vec<Child>>>,
     pub error: Arc<Mutex<Option<String>>>,
     pub has_mic: bool,
+    /// Soundboard samples still to play (48 kHz mono), mixed into what you send.
+    board: Arc<Mutex<VecDeque<i16>>>,
 }
 
 impl AudioEngine {
@@ -91,6 +98,7 @@ impl AudioEngine {
             children: Arc::new(Mutex::new(Vec::new())),
             error: Arc::new(Mutex::new(None)),
             has_mic: with_mic,
+            board: Arc::new(Mutex::new(VecDeque::new())),
         };
         if with_mic {
             match spawn_mic() {
@@ -103,18 +111,63 @@ impl AudioEngine {
                     let tx_flag = engine.transmitting.clone();
                     let ctx2 = ctx.clone();
                     let err = engine.error.clone();
+                    let board = engine.board.clone();
+                    let mixer = engine.mixer.clone();
                     std::thread::spawn(move || {
                         let mut encoder = opus::Encoder::new();
                         let mut bytes = vec![0u8; opus::FRAME_SAMPLES * 2];
                         let mut hold = 0u32;
                         let mut last_repaint = Instant::now();
                         while !stop.load(Ordering::Relaxed) && out.read_exact(&mut bytes).is_ok() {
-                            let pcm = pcm_from_bytes(&bytes);
+                            let mut pcm = pcm_from_bytes(&bytes);
                             let db = rms_db(&pcm);
                             level.store(db.to_bits(), Ordering::Relaxed);
                             let s = *settings.lock().unwrap();
                             hold = if db >= s.gate_db { GATE_HOLD_FRAMES } else { hold.saturating_sub(1) };
-                            let open = hold > 0 && !s.muted && !s.deafened;
+                            let voice = hold > 0 && !s.muted && !s.deafened;
+                            // A soundboard sound plays over your voice (and while you're muted,
+                            // but not deafened); you hear it too.
+                            let sound: Option<Vec<i16>> = {
+                                let mut b = board.lock().unwrap();
+                                if b.is_empty() {
+                                    None
+                                } else {
+                                    let n = b.len().min(pcm.len());
+                                    let mut f: Vec<i16> = b.drain(..n).collect();
+                                    f.resize(pcm.len(), 0);
+                                    Some(f)
+                                }
+                            };
+                            let sound = sound.filter(|_| !s.deafened);
+                            if let Some(f) = &sound {
+                                if !voice {
+                                    pcm.iter_mut().for_each(|x| *x = 0);
+                                }
+                                let v = s.board_volume.clamp(0.0, 2.0);
+                                let mut mine = Vec::with_capacity(f.len());
+                                for (x, b) in pcm.iter_mut().zip(f.iter()) {
+                                    let b = (*b as f32 * v) as i32;
+                                    *x = (*x as i32 + b).clamp(-32768, 32767) as i16;
+                                    mine.push(b.clamp(-32768, 32767) as i16);
+                                }
+                                let mut m = mixer.lock().unwrap();
+                                let src = m.sources.entry(BOARD_SOURCE).or_insert_with(|| Source {
+                                    decoder: None,
+                                    queue: VecDeque::new(),
+                                    primed: false,
+                                    last: Instant::now(),
+                                    level_db: -100.0,
+                                });
+                                src.last = Instant::now();
+                                src.queue.push_back(mine);
+                                while src.queue.len() > JITTER_MAX_FRAMES {
+                                    src.queue.pop_front();
+                                }
+                                for (b, x) in bytes.chunks_exact_mut(2).zip(pcm.iter()) {
+                                    b.copy_from_slice(&x.to_le_bytes());
+                                }
+                            }
+                            let open = voice || sound.is_some();
                             if tx_flag.swap(open, Ordering::Relaxed) != open || last_repaint.elapsed() > Duration::from_millis(100) {
                                 last_repaint = Instant::now();
                                 ctx2.request_repaint();
@@ -252,6 +305,27 @@ impl AudioEngine {
 
     pub fn level_db(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
+    }
+
+    /// Play a soundboard sound into the call (replacing one still playing). False when there's
+    /// no microphone stream to carry it.
+    pub fn play_sound(&self, pcm: &[i16]) -> bool {
+        if !self.has_mic {
+            return false;
+        }
+        let mut b = self.board.lock().unwrap();
+        b.clear();
+        b.extend(pcm.iter().copied());
+        true
+    }
+
+    pub fn stop_sound(&self) {
+        self.board.lock().unwrap().clear();
+    }
+
+    /// Seconds of soundboard sound left to play.
+    pub fn sound_left(&self) -> f32 {
+        self.board.lock().unwrap().len() as f32 / opus::SAMPLE_RATE as f32
     }
 
     pub fn update(&self, f: impl FnOnce(&mut VoiceSettings)) {

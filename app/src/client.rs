@@ -539,24 +539,52 @@ fn decode_later(shared: &Arc<Mutex<Shared>>, pending: Option<(u64, Vec<u8>)>, ct
 /// window: without it KDE may open the picker behind the window, so it looks like nothing happened.
 /// Closing the picker without choosing gives an empty list; a picker that can't open gives the
 /// reason, so it can be shown instead of silently doing nothing.
-pub fn pick_files(title: &str, parent: Option<ashpd::WindowIdentifier>, images_only: bool) -> Result<Vec<PathBuf>, String> {
+/// What a file picker is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// Any files (several).
+    Any,
+    /// One picture.
+    Image,
+    /// Sound files (several).
+    Audio,
+}
+
+pub fn pick_files(title: &str, parent: Option<ashpd::WindowIdentifier>, kind: Pick) -> Result<Vec<PathBuf>, String> {
     use ashpd::desktop::file_chooser::{FileFilter, OpenFileOptions};
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(async {
         let proxy = ashpd::desktop::file_chooser::FileChooserProxy::new()
             .await
             .map_err(|e| format!("This desktop has no file picker Hearth can use ({e}). You can drop files on the window instead."))?;
-        let mut opts = OpenFileOptions::default().set_multiple(!images_only).set_modal(true);
+        let mut opts = OpenFileOptions::default().set_multiple(kind != Pick::Image).set_modal(true);
         let pictures = FileFilter::new("Pictures")
             .mimetype("image/png")
             .mimetype("image/jpeg")
             .mimetype("image/gif")
             .mimetype("image/webp")
             .mimetype("image/bmp");
-        opts = if images_only {
-            opts.set_filters([pictures])
-        } else {
-            opts.set_filters([FileFilter::new("All files").glob("*"), pictures])
+        let sounds = FileFilter::new("Sounds")
+            .mimetype("audio/mpeg")
+            .mimetype("audio/wav")
+            .mimetype("audio/x-wav")
+            .mimetype("audio/ogg")
+            .mimetype("audio/opus")
+            .mimetype("audio/flac")
+            .mimetype("audio/mp4")
+            .mimetype("audio/aac")
+            .mimetype("audio/webm")
+            .glob("*.mp3")
+            .glob("*.wav")
+            .glob("*.ogg")
+            .glob("*.opus")
+            .glob("*.flac")
+            .glob("*.m4a")
+            .glob("*.aac");
+        opts = match kind {
+            Pick::Image => opts.set_filters([pictures]),
+            Pick::Audio => opts.set_filters([sounds, FileFilter::new("All files").glob("*")]),
+            Pick::Any => opts.set_filters([FileFilter::new("All files").glob("*"), pictures]),
         };
         let req = proxy
             .open_file(parent.as_ref(), title, opts)
@@ -571,7 +599,7 @@ pub fn pick_files(title: &str, parent: Option<ashpd::WindowIdentifier>, images_o
     })
 }
 
-fn uri_to_path(uri: &str) -> Option<PathBuf> {
+pub(crate) fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());

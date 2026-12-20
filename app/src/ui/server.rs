@@ -7,11 +7,42 @@ use egui::{Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, TextEdit};
 impl HearthApp {
     pub(super) fn server_view(&mut self, ui: &mut Ui, full: bool) {
         if !full {
-            egui::Panel::left("channels")
-                .exact_size(260.0)
-                .resizable(false)
+            // The channel list can be dragged wider or narrower. The chat always keeps room: in a
+            // small window the list gives way first, and grows back to the chosen width when the
+            // window does.
+            const SIDE_MIN: f32 = 180.0;
+            const SIDE_MAX: f32 = 480.0;
+            const CHAT_MIN: f32 = 340.0;
+            let room = (ui.available_width() - CHAT_MIN).clamp(SIDE_MIN, SIDE_MAX);
+            let wanted = self.settings.sidebar_width.clamp(SIDE_MIN, SIDE_MAX);
+            let width = wanted.min(room);
+            let panel_id = ui.scope_id().with_salt(egui::IdSalt::new("channels"));
+            let dragging = ui.ctx().is_being_dragged(panel_id.with("__resize"));
+            if !dragging {
+                // Show the chosen width (or what fits) rather than the size from the last frame.
+                let state = egui::containers::panel::PanelState::load(ui.ctx(), panel_id);
+                if state.map_or(true, |st| (st.outer_rect.width() - width).abs() > 0.5) {
+                    let top = ui.max_rect().min;
+                    let rect = Rect::from_min_size(top, vec2(width, ui.max_rect().height()));
+                    ui.ctx().data_mut(|d| d.insert_persisted(panel_id, egui::containers::panel::PanelState { outer_rect: rect }));
+                }
+            }
+            let resp = egui::Panel::left("channels")
+                .resizable(true)
+                .default_size(width)
+                .size_range(SIDE_MIN..=room)
                 .frame(Frame::new().fill(C_SIDE))
                 .show(ui, |ui| self.server_sidebar(ui));
+            if dragging {
+                let w = resp.response.rect.width().round();
+                if (w - self.settings.sidebar_width).abs() >= 1.0 {
+                    self.settings.sidebar_width = w;
+                    self.sidebar_dirty = true;
+                }
+            } else if self.sidebar_dirty {
+                self.sidebar_dirty = false;
+                self.settings.save();
+            }
             if self.view == MainView::Text && ui.available_width() > 900.0 {
                 egui::Panel::right("members")
                     .exact_size(230.0)
@@ -208,6 +239,8 @@ impl HearthApp {
                     self.deafened = !self.deafened;
                     client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
                 }
+                let ctx = ui.ctx().clone();
+                self.soundboard_button(ui, &ctx, false);
                 match self.share.as_ref().map(|s| s.phase()) {
                     Some(SharePhase::Live) => {
                         if ui.add(colored_button("⏹ Stop", C_LIVE)).on_hover_text("Stop sharing your screen").clicked() {
@@ -455,6 +488,8 @@ impl HearthApp {
                             self.deafened = !self.deafened;
                             client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
                         }
+                        let ctx2 = ui.ctx().clone();
+                        self.soundboard_button(ui, &ctx2, true);
                         match self.share.as_ref().map(|s| s.phase()) {
                             Some(SharePhase::Live) => {
                                 if ui.add(colored_button("⏹ Stop sharing", C_LIVE)).clicked() {
@@ -539,7 +574,24 @@ impl HearthApp {
             )
         };
 
-        let mut send_now = false;
+        if self.screenshot.is_some() {
+            // Test hooks: files in the message box, and a picture "pasted" from a file.
+            if let Ok(list) = std::env::var("HEARTH_TEST_DRAFTS") {
+                if !self.drafts.contains_key(&channel) && self.frames < 45 {
+                    for f in list.split(',').filter(|f| !f.is_empty()) {
+                        self.add_draft(&ctx, channel, PathBuf::from(f), false);
+                    }
+                    if let Some(img) = std::env::var("HEARTH_TEST_PASTE_IMAGE").ok().and_then(|p| image::open(p).ok()) {
+                        let t = img.to_rgba8();
+                        let ci = ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw());
+                        ctx.input_mut(|i| i.events.push(egui::Event::PasteImage(Arc::new(ci))));
+                    }
+                    self.composer = std::env::var("HEARTH_TEST_TEXT").unwrap_or_default();
+                }
+            }
+        }
+        self.take_pastes(&ctx, channel);
+        let mut send_now = self.screenshot.is_some() && self.frames == 45 && std::env::var_os("HEARTH_TEST_SEND").is_some();
         let mut attach = false;
         egui::Panel::bottom(egui::Id::new(("composer", channel)))
             .frame(Frame::new().fill(C_MAIN).inner_margin(Margin { left: 16, right: 16, top: 4, bottom: 16 }))
@@ -576,11 +628,12 @@ impl HearthApp {
                         });
                     }
                 }
+                self.draft_strip(ui, channel);
                 Frame::new().fill(C_INPUT).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if ui
                             .add(egui::Button::new(RichText::new("+").size(18.0).strong()).corner_radius(CornerRadius::same(14)).min_size(vec2(28.0, 28.0)))
-                            .on_hover_text("Send pictures or files (you can also drop them on the window)")
+                            .on_hover_text("Add pictures or files (or drop them on the window, or paste a picture)")
                             .clicked()
                         {
                             attach = true;
@@ -606,14 +659,14 @@ impl HearthApp {
             let (tx, rx) = std::sync::mpsc::channel();
             let (c2, parent) = (ctx.clone(), self.parent_window());
             std::thread::spawn(move || {
-                let _ = tx.send(pick_files("Send pictures or files", parent, false));
+                let _ = tx.send(pick_files("Add pictures or files", parent, crate::client::Pick::Any));
                 c2.request_repaint();
             });
             self.picking = Some((rx, channel));
         }
         if send_now {
             let text = self.composer.trim().to_string();
-            if !text.is_empty() {
+            if !self.send_drafts(&client, channel, text.clone()) && !text.is_empty() {
                 client.send(&C2S::Send { channel, text });
             }
             self.composer.clear();

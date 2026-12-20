@@ -47,7 +47,7 @@ So every chat/stream value below was looked for in the code, not found, and is m
 | Server runs as | separate background process (`hearth --server`), survives closing the window | estimated |
 | Password | optional; connections from this computer skip it and are the admin ("HOST") | estimated |
 | Router forwarding | optional UPnP lease of 3600 s, renewed every 30 min | estimated |
-| Start on login | optional autostart entry | estimated |
+| Start with the computer | On by default (existing servers switched on once, in 1.0.1). A systemd user service `hearth-server-<folder>.service` (WantedBy=default.target, Restart=on-failure after 5 s) running a copy of Hearth at `~/.local/share/hearth/bin/hearth`, refreshed by each newer Hearth; "linger" is turned on so it starts at boot before anyone logs in, and keeps running after Hearth closes or you log out. Without systemd, or in a sandbox: a log-in autostart entry | person's request |
 | Anyone can host | every copy of the app has "Host a server" | person's request |
 
 ## Chat, pictures, files
@@ -60,6 +60,9 @@ So every chat/stream value below was looked for in the code, not found, and is m
 | File transfer slice | 256 KB, lowest priority lane | estimated |
 | Pictures shown automatically up to | 25 MB; thumbnails fit 480 px | estimated |
 | Picture formats | png, jpg/jpeg, gif, webp, bmp | estimated |
+| Message box attachments | Dropped, pasted or picked files wait above the message box as 84 px previews (pictures) or file cards, each with an ✕; sent with the message, the text going with the first file | person's request |
+| Dropping files | X11 through the window; Wayland through Hearth's own drag-and-drop listener on the window's connection (`text/uri-list`), since winit 0.30 reports drops on X11 only | rule |
+| Pasting | A copied picture becomes "Pasted image <date time>.png" (kept 24 h in the cache folder); copied files (a list of file addresses) are attached instead of pasted as text | person's request |
 
 ## Screen sharing
 | Rule | Value | Source |
@@ -103,6 +106,14 @@ NVENC 181 fps (~2 s CPU), VA-API 54 fps (~1.2 s CPU, lightest on the processor),
 | "Speaking" ring | lit for 300 ms after the last voice packet | estimated |
 | Output volume | 0–200 % | estimated |
 | Voice priority | same top lane as chat; dropped past 1 MB backlog | estimated |
+| Muted | the client sends no microphone sound; the server forwards what a muted person still sends (soundboard), since 1.0.1 | rule |
+
+## Soundboard
+| Rule | Value | Source |
+|---|---|---|
+| Sounds | Added in Settings → Soundboard, copied to `<settings>/sounds/`; MP3, WAV, OGG, Opus, FLAC, M4A (anything GStreamer decodes); up to 20 MB, cut to 30 s; unplayable files are removed again with a message | person's request |
+| Playing | 🎵 button next to mute and "🎵 Soundboard" in the call screen; a 3-column menu of sounds; a new sound replaces one still playing; Stop | person's request |
+| Mixing | decoded once to 48 kHz mono, mixed into the microphone frames (volume 0–200 %, default 80 %), sent as voice; heard locally too; plays while muted, not while deafened | rule |
 
 ## Version 2 additions (estimated: the package has no such code)
 | Rule | Value |
@@ -125,6 +136,8 @@ NVENC 181 fps (~2 s CPU), VA-API 54 fps (~1.2 s CPU, lightest on the processor),
 | Offline check | A TCP connection to 1.1.1.1, 8.8.8.8 or 9.9.9.9 port 443 within 2 s (nothing sent); every 15 s, every 4 s while offline | estimated |
 | Offline screen | Red warning sign and "You're offline"; the rest of the home screen greyed out until back online or "Use Hearth offline anyway" | person's request |
 | File picker | Opened on top of Hearth's window; failures shown instead of ignored; a new press always opens a new picker | rule |
+| Channel list | Drag its edge: 180–480 px (260 default), remembered; the chat keeps at least 340 px, so in a small window the list gives way first and grows back when the window does; smallest window 640×480 | person's request |
+| Version | Shown on the home screen and in Settings; every published update raises it (1.0.0 first, then 1.0.1, …) | person's request |
 
 ## Wire format
 `[u32 length][u8 kind][body]`; kind 0 JSON, 1 video, 2 voice, 3 file data. Three priority lanes

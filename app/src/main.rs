@@ -15,6 +15,7 @@ mod server;
 mod settings;
 mod tailnet;
 mod testbot;
+mod dnd;
 mod tray;
 mod ui;
 mod web;
@@ -160,6 +161,35 @@ fn main() {
         println!("decoded from pasted text: {:?}", mesh::decode_invite(&format!("Join me! {code} see you")));
         return;
     }
+    // Check starting a server with the computer, with a throwaway server (port 7796).
+    if args.iter().any(|a| a == "--autostart-selftest") {
+        let dir = dirs::cache_dir().unwrap().join("hearth-dev").join("autostart-srv");
+        let cfg = server::ServerConfig { name: "Autostart Test".into(), port: 7796, data_dir: dir, ..Default::default() };
+        let sh = |c: &str| {
+            let o = std::process::Command::new("sh").args(["-c", c]).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().to_string() + &String::from_utf8_lossy(&o.stderr).trim().to_string()
+        };
+        println!("1. turn on: {:?}", hosting::set_autostart(true, &cfg));
+        println!("   enabled here: {}", hosting::autostart_enabled(&cfg));
+        println!("   systemd says: {}", sh("systemctl --user is-enabled hearth-server-autostart-srv.service"));
+        println!("   unit: {}", sh("grep ExecStart ~/.config/systemd/user/hearth-server-autostart-srv.service"));
+        println!("2. start: {:?}", hosting::start(&cfg));
+        println!("   running: {} / systemd: {}", hosting::status(&cfg).is_some(), sh("systemctl --user is-active hearth-server-autostart-srv.service"));
+        let pid = hosting::status(&cfg).map(|s| s.pid).unwrap_or(0);
+        println!("3. crash it (kill -9 {pid})");
+        sh(&format!("kill -9 {pid}"));
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        let pid2 = hosting::status(&cfg).map(|s| s.pid).unwrap_or(0);
+        println!("   back by itself: {} (new pid {pid2})", hosting::status(&cfg).is_some() && pid2 != pid);
+        println!("4. stop from Hearth");
+        hosting::stop(&cfg);
+        std::thread::sleep(std::time::Duration::from_secs(7));
+        println!("   stays stopped: {} / systemd: {}", hosting::status(&cfg).is_none(), sh("systemctl --user is-active hearth-server-autostart-srv.service"));
+        println!("5. turn off: {:?}", hosting::set_autostart(false, &cfg));
+        println!("   unit file gone: {}", !std::path::Path::new(&format!("{}/.config/systemd/user/hearth-server-autostart-srv.service", std::env::var("HOME").unwrap())).exists());
+        println!("   systemd says: {}", sh("systemctl --user is-enabled hearth-server-autostart-srv.service 2>&1"));
+        return;
+    }
     if args.iter().any(|a| a == "--list-hosts") {
         for h in hosting::running_hosts() {
             println!("{} pid {} port {:?} data {:?}", h.name, h.pid, h.port, h.data_dir);
@@ -244,8 +274,14 @@ fn main() {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Hearth")
         .with_app_id("hearth")
-        .with_inner_size([1280.0, 800.0])
-        .with_min_inner_size([860.0, 560.0]);
+        .with_inner_size(
+            std::env::var("HEARTH_SHOT_SIZE")
+                .ok()
+                .and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?])))
+                .filter(|_| screenshot.is_some())
+                .unwrap_or([1280.0, 800.0]),
+        )
+        .with_min_inner_size([640.0, 480.0]);
     if screenshot.is_some() {
         // Don't steal focus from whatever the person is doing.
         viewport = viewport.with_active(false);

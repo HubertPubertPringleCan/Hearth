@@ -1212,9 +1212,8 @@ fn on_audio(state: &Arc<Mutex<State>>, id: u32, body: &[u8]) {
         me.viewers.iter().filter_map(|v| st.conns.get(v)).map(|c| (c.outbox.clone(), c.web)).collect()
     } else {
         let Some(call) = me.call else { return };
-        if me.muted {
-            return;
-        }
+        // Muted people send no microphone sound (their own Hearth zeroes it); what still comes
+        // is soundboard sound, which plays while muted too.
         st.conns
             .values()
             .filter(|c| c.id != id && c.call == Some(call) && !c.deafened)

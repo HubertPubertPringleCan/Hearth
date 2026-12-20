@@ -15,6 +15,13 @@ pub struct SavedServer {
     pub password: String,
 }
 
+/// A soundboard sound: its name and its file in the sounds folder.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SoundClip {
+    pub name: String,
+    pub file: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum NotifyMode {
     #[default]
@@ -46,6 +53,14 @@ pub struct Settings {
     pub notify_sound: bool,
     /// Closing the window hides Hearth in the system tray instead of quitting.
     pub close_to_tray: bool,
+    /// Width of the server's channel list, as last dragged.
+    pub sidebar_width: f32,
+    /// Soundboard sounds, in order.
+    pub sounds: Vec<SoundClip>,
+    /// Soundboard volume, 1.0 = 100 %.
+    pub sound_volume: f32,
+    /// Hosted servers were set to start with the computer (done once, version 1.0.1).
+    pub autostart_set_up: bool,
     pub restore_token: Option<String>,
     /// Optional open-source coordination server (Headscale) for the private network.
     pub tailnet_login_server: String,
@@ -59,6 +74,8 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub name: Option<String>,
 }
+
+pub const SIDEBAR_DEFAULT: f32 = 260.0;
 
 fn default_name() -> String {
     let user = std::env::var("USER").unwrap_or_default();
@@ -97,6 +114,10 @@ impl Default for Settings {
             notify: NotifyMode::All,
             notify_sound: true,
             close_to_tray: true,
+            sidebar_width: SIDEBAR_DEFAULT,
+            sounds: Vec::new(),
+            sound_volume: 0.8,
+            autostart_set_up: false,
             restore_token: None,
             tailnet_login_server: String::new(),
             tailnet_api_token: String::new(),

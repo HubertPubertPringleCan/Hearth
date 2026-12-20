@@ -242,6 +242,7 @@ impl HearthApp {
                             (SettingsTab::Profile, "👤 Profile"),
                             (SettingsTab::Account, "🔑 Account"),
                             (SettingsTab::Audio, "🎤 Voice & audio"),
+                            (SettingsTab::Soundboard, "🎵 Soundboard"),
                             (SettingsTab::Notifications, "🔔 Notifications"),
                             (SettingsTab::Streaming, "🖥 Streaming"),
                         ] {
@@ -249,6 +250,8 @@ impl HearthApp {
                                 self.settings_tab = tab;
                             }
                         }
+                        ui.add_space(12.0);
+                        ui.label(RichText::new(format!("Hearth {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(C_MUTED));
                     });
                     ui.separator();
                     ui.vertical(|ui| {
@@ -258,6 +261,7 @@ impl HearthApp {
                             SettingsTab::Profile => self.tab_profile(ui),
                             SettingsTab::Account => self.tab_account(ui),
                             SettingsTab::Audio => self.tab_audio(ui, ctx),
+                            SettingsTab::Soundboard => self.tab_soundboard(ui, ctx),
                             SettingsTab::Notifications => self.tab_notifications(ui),
                             SettingsTab::Streaming => self.tab_streaming(ui),
                         }
@@ -280,7 +284,7 @@ impl HearthApp {
                     let (tx, rx) = std::sync::mpsc::channel();
                     let (c2, parent) = (ui.ctx().clone(), self.parent_window());
                     std::thread::spawn(move || {
-                        let _ = tx.send(pick_files("Choose a profile picture", parent, true));
+                        let _ = tx.send(pick_files("Choose a profile picture", parent, crate::client::Pick::Image));
                         c2.request_repaint();
                     });
                     self.picking_avatar = Some(rx);

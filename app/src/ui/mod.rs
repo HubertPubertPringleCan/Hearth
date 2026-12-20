@@ -1,10 +1,12 @@
 //! The window: home (host or join), and a server view with channels, chat, calls and the
 //! stream stage, plus profile, audio, notification and server settings.
 
+mod drafts;
 mod home;
 mod meshui;
 mod network;
 mod server;
+mod soundboard;
 mod video;
 mod windows;
 
@@ -238,6 +240,7 @@ pub enum SettingsTab {
     Profile,
     Account,
     Audio,
+    Soundboard,
     Notifications,
     Streaming,
 }
@@ -264,6 +267,8 @@ pub struct HearthApp {
     client: Option<Client>,
     // Home
     join_addr: String,
+    /// The server code (invite) typed in Join a server.
+    join_code: String,
     join_password: String,
     host_status: Vec<Option<ServerStatus>>,
     host_checked: Instant,
@@ -289,6 +294,23 @@ pub struct HearthApp {
     muted: bool,
     deafened: bool,
     picking: Option<(Receiver<Result<Vec<PathBuf>, String>>, u32)>,
+    /// Files waiting in each channel's message box.
+    drafts: HashMap<u32, Vec<drafts::DraftFile>>,
+    /// The channel list was resized and the new width isn't saved yet.
+    sidebar_dirty: bool,
+    /// Soundboard sounds, decoded (by file name).
+    sounds: HashMap<String, Arc<std::sync::Mutex<soundboard::SoundLoad>>>,
+    picking_sounds: Option<Receiver<Result<Vec<PathBuf>, String>>>,
+    /// Sounds just added, until they're known to play (file, name it was added as).
+    new_sounds: Vec<(String, String)>,
+    /// Test hook: play soundboard sound I on frame F.
+    test_play: Option<(u32, usize)>,
+    /// A soundboard sound pressed while still loading: played once ready.
+    pending_sound: Option<crate::settings::SoundClip>,
+    /// Which soundboard menu is open (true: the call screen's labelled button).
+    board_open: Option<bool>,
+    /// A sound being listened to in Settings, and its file.
+    sound_preview: Option<(std::process::Child, String)>,
     picking_avatar: Option<Receiver<Result<Vec<PathBuf>, String>>>,
     /// This window's handles (refreshed every frame), so desktop pickers open on top of it.
     window_handles: Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)>,
@@ -388,8 +410,17 @@ pub fn qr_code(ui: &mut Ui, text: &str, size: f32) {
 impl HearthApp {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>, connect: Option<String>) -> Self {
         setup_style(&cc.egui_ctx);
-        let settings = Settings::load();
+        let mut settings = Settings::load();
         let _ = media::capabilities(); // start checking encoders in the background
+        std::thread::spawn(drafts::clear_old_pastes);
+        if screenshot.is_none() && std::env::var_os("HEARTH_NO_AUTOSTART_UPKEEP").is_none() {
+            let (hosted, first) = (settings.hosted.clone(), !settings.autostart_set_up);
+            std::thread::spawn(move || hosting::upkeep_autostart(&hosted, first));
+            if first {
+                settings.autostart_set_up = true;
+                settings.save();
+            }
+        }
         if screenshot.is_none() {
             crate::tray::start(&cc.egui_ctx);
         }
@@ -403,6 +434,7 @@ impl HearthApp {
             settings,
             client: None,
             join_addr,
+            join_code: String::new(),
             join_password: String::new(),
             host_checked: Instant::now(),
             host_error: None,
@@ -425,6 +457,15 @@ impl HearthApp {
             muted: false,
             deafened: false,
             picking: None,
+            drafts: HashMap::new(),
+            sidebar_dirty: false,
+            sounds: HashMap::new(),
+            picking_sounds: None,
+            new_sounds: Vec::new(),
+            test_play: None,
+            pending_sound: None,
+            board_open: None,
+            sound_preview: None,
             picking_avatar: None,
             window_handles: None,
             member_popup: None,
@@ -487,11 +528,33 @@ impl HearthApp {
                 app.show_settings = true;
                 app.settings_tab = SettingsTab::Audio;
             }
-            Ok("call") => app.pending_join_call = true,
+            Ok("call") => {
+                app.pending_join_call = true;
+                app.muted = std::env::var_os("HEARTH_TEST_MUTE").is_some();
+            }
             Ok("server") => app.server_draft = Some(ServerDraft::default()),
             Ok("network") => app.show_network = true,
             Ok("invite") => app.invite = Some((0, Arc::new(std::sync::Mutex::new(None)))),
+            Ok("soundboard") => {
+                app.show_settings = true;
+                app.settings_tab = SettingsTab::Soundboard;
+            }
             _ => {}
+        }
+        app.preload_sounds(&cc.egui_ctx);
+        if app.screenshot.is_some() {
+            if let Ok(c) = std::env::var("HEARTH_TEST_CODE") {
+                app.join_code = if c == "sample" {
+                    crate::mesh::encode_invite(&crate::mesh::Invite { n: "Movie night".into(), a: "100.64.0.5:7777".into(), k: Some("tskey-auth-example".into()), p: None })
+                } else {
+                    c
+                };
+            }
+            app.test_play = std::env::var("HEARTH_TEST_PLAY_SOUND").ok().and_then(|v| v.split_once(':').and_then(|(f, i)| Some((f.parse().ok()?, i.parse().ok()?))));
+            if let Ok(list) = std::env::var("HEARTH_TEST_ADD_SOUNDS") {
+                let files = list.split(',').filter(|f| !f.is_empty()).map(PathBuf::from).collect();
+                app.add_sounds(&cc.egui_ctx, files);
+            }
         }
         app
     }
@@ -666,10 +729,8 @@ impl HearthApp {
                 self.picking = None;
                 match picked {
                     Ok(files) => {
-                        if let Some(c) = &self.client {
-                            for f in files {
-                                c.upload(f, channel, String::new());
-                            }
+                        for f in files {
+                            self.add_draft(ctx, channel, f, false);
                         }
                     }
                     Err(e) => {
@@ -695,18 +756,27 @@ impl HearthApp {
                 }
             }
         }
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
+        // Dropped files go into the message box of the chat on screen (X11 reports them through
+        // the window, Wayland through Hearth's own listener).
+        let mut dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect()
         });
+        dropped.extend(crate::dnd::take_dropped());
         if !dropped.is_empty() {
-            if let Some(c) = &self.client {
-                let ch = match self.view {
-                    MainView::Call(id) => id,
-                    _ => c.shared.lock().unwrap().current_channel,
-                };
-                for f in dropped {
-                    c.upload(f, ch, String::new());
+            let ch = self.client.as_ref().map(|c| match self.view {
+                MainView::Call(id) => id,
+                _ => c.shared.lock().unwrap().current_channel,
+            });
+            match ch {
+                Some(ch) => {
+                    if !matches!(self.view, MainView::Text | MainView::Call(_)) {
+                        self.view = MainView::Text;
+                    }
+                    for f in dropped {
+                        self.add_draft(ctx, ch, f, false);
+                    }
                 }
+                None => self.toast("Join a server first, then drop pictures or files on a chat."),
             }
         }
         let test_state = self.audio_test.as_ref().map(|t| {
@@ -782,6 +852,7 @@ impl HearthApp {
                             out_volume: self.settings.out_volume,
                             muted: self.muted,
                             deafened: self.deafened,
+                            board_volume: self.settings.sound_volume,
                         },
                         in_call,
                         ctx.clone(),
@@ -791,8 +862,9 @@ impl HearthApp {
                 *audio = None;
             }
             if let Some(a) = audio.as_ref() {
-                let (g, v, mu, d) = (self.settings.gate_db, self.settings.out_volume, self.muted, self.deafened);
+                let (g, v, mu, d, bv) = (self.settings.gate_db, self.settings.out_volume, self.muted, self.deafened, self.settings.sound_volume);
                 a.update(|s| {
+                    s.board_volume = bv;
                     s.gate_db = g;
                     s.out_volume = v;
                     s.muted = mu;
@@ -1170,6 +1242,9 @@ impl eframe::App for HearthApp {
                 (Ok(w), Ok(d)) => Some((w.as_raw(), d.as_raw())),
                 _ => None,
             };
+            if let Some((_, raw_window_handle::RawDisplayHandle::Wayland(d))) = self.window_handles {
+                crate::dnd::start(d.display.as_ptr(), ctx.clone());
+            }
         }
         self.screenshot_upkeep(&ctx);
         // The window's close button hides Hearth in the tray (calls and streams carry on);
@@ -1187,6 +1262,15 @@ impl eframe::App for HearthApp {
             }
         }
         self.upkeep(&ctx);
+        self.soundboard_upkeep(&ctx);
+        if let Some((f, i)) = self.test_play {
+            if self.frames >= f {
+                self.test_play = None;
+                if let Some(c) = self.settings.sounds.get(i).cloned() {
+                    self.play_board_sound(&ctx, &c);
+                }
+            }
+        }
 
         let status = self.client.as_ref().map(|c| c.status());
         let full = self.theater && self.view == MainView::Stage;
@@ -1213,10 +1297,47 @@ impl eframe::App for HearthApp {
         self.invite_window(&ctx);
         self.network_window(&ctx);
         self.image_window(&ctx);
+        self.drop_overlay(&ctx);
         self.toasts(&ctx);
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Test hook: drag the channel list's edge from x=A to x=B (HEARTH_TEST_DRAG=A:B).
+        if self.screenshot.is_none() {
+            return;
+        }
+        // Test hook: click at X:Y on frame F (HEARTH_TEST_CLICK=F:X:Y, several separated by ",").
+        if let Ok(list) = std::env::var("HEARTH_TEST_CLICK") {
+            for c in list.split(',') {
+                let v: Vec<f32> = c.split(':').filter_map(|x| x.parse().ok()).collect();
+                if let [f, x, y] = v[..] {
+                    let p = egui::pos2(x, y);
+                    if self.frames == f as u32 {
+                        raw.events.push(egui::Event::PointerMoved(p));
+                        raw.events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                    } else if self.frames == f as u32 + 2 {
+                        raw.events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+                    }
+                }
+            }
+        }
+        let Some((a, b)) = std::env::var("HEARTH_TEST_DRAG").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) else {
+            return;
+        };
+        let y = 400.0;
+        let f = self.frames;
+        let ev = match f {
+            30 => vec![egui::Event::PointerMoved(egui::pos2(a, y))],
+            32 => vec![egui::Event::PointerButton { pos: egui::pos2(a, y), button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
+            34..=53 => vec![egui::Event::PointerMoved(egui::pos2(a + (b - a) * (f - 33) as f32 / 20.0, y))],
+            55 => vec![egui::Event::PointerButton { pos: egui::pos2(b, y), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }],
+            _ => vec![],
+        };
+        raw.events.extend(ev);
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::dnd::stop();
         self.settings.save();
         self.disconnect();
     }

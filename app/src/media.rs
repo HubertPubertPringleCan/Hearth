@@ -1386,6 +1386,59 @@ pub fn play_chime() {
     });
 }
 
+/// Longest soundboard sound, in seconds; longer files are cut.
+pub const SOUND_MAX_SECONDS: usize = 30;
+
+/// A soundboard file decoded to what calls carry: 48 kHz mono 16-bit, at most
+/// [`SOUND_MAX_SECONDS`]. Any format GStreamer can play works (MP3, WAV, OGG, Opus, FLAC, M4A…).
+pub fn decode_sound(path: &std::path::Path) -> Result<Vec<i16>, String> {
+    let loc = path.to_string_lossy();
+    if loc.chars().any(char::is_whitespace) {
+        return Err("the sound's folder has a space in its name".into());
+    }
+    let mut child = spawn_sound(
+        &format!(
+            "filesrc location={loc} ! decodebin ! audioconvert ! audioresample \
+             ! audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved ! fdsink fd=1 sync=false"
+        ),
+        false,
+        true,
+        "soundboard-decode",
+    )
+    .map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().unwrap();
+    let max = SOUND_MAX_SECONDS * 48_000 * 2;
+    let mut bytes = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    while bytes.len() < max {
+        match out.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    bytes.truncate(max);
+    if bytes.len() < 960 {
+        return Err(sound_error("soundboard-decode").unwrap_or_else(|| "it isn't a sound file Hearth can play".into()));
+    }
+    Ok(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
+}
+
+/// Play a soundboard file on this computer only (the settings page's ▶).
+pub fn preview_sound(path: &std::path::Path, volume: f32) -> std::io::Result<Child> {
+    spawn_sound(
+        &format!(
+            "filesrc location={} ! decodebin ! audioconvert ! audioresample ! volume volume={:.2} ! pulsesink",
+            path.to_string_lossy(),
+            volume.clamp(0.0, 2.0)
+        ),
+        false,
+        false,
+        "soundboard-preview",
+    )
+}
+
 /// What this computer is playing (for sharing a screen's sound).
 pub fn spawn_monitor() -> std::io::Result<Child> {
     spawn_sound(

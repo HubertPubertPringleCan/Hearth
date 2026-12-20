@@ -107,7 +107,7 @@ impl HearthApp {
             ui.label(
                 RichText::new(
                     "Tailscale's encrypted private network, built into Hearth: no extra app, no router setup, nothing open to the internet, \
-                     and VPNs like Mullvad don't get in the way. Hosts sign in once; friends just paste an invite code.",
+                     and VPNs like Mullvad don't get in the way. Hosts sign in once; friends just paste a server code.",
                 )
                 .color(C_MUTED),
             );
@@ -131,7 +131,7 @@ impl HearthApp {
                     });
                 }
                 Some(s) if s.running && s.state == "NeedsLogin" => {
-                    ui.label("Joining a friend's server: paste their invite code into Join a server. To host for friends, sign in once:");
+                    ui.label("Joining a friend's server: paste their server code into Join a server (Server Code box). To host for friends, sign in once:");
                     if ui.add_enabled(!busy, accent_button("Sign in to host")).clicked() {
                         self.mesh_turn_on(ctx, true);
                     }
@@ -141,7 +141,7 @@ impl HearthApp {
                         if ui.add_enabled(!busy && st.is_some(), accent_button("Turn on and sign in")).on_hover_text("For hosting servers for friends").clicked() {
                             self.mesh_turn_on(ctx, true);
                         }
-                        ui.label(RichText::new("Only joining? Just paste an invite code into Join a server: Hearth sets this up by itself.").size(12.0).color(C_MUTED));
+                        ui.label(RichText::new("Only joining? Just paste a server code into Join a server: Hearth sets this up by itself.").size(12.0).color(C_MUTED));
                     });
                 }
             }
@@ -226,7 +226,7 @@ impl HearthApp {
                         ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
                     }
                     Some(Ok(code)) => {
-                        ui.label(RichText::new("Send this code to your friend. They paste it into Join a server in Hearth and press Join.").strong());
+                        ui.label(RichText::new("Send this server code to your friend. They paste it into Server Code under Join a server in Hearth and press Join.").strong());
                         Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 qr_code(ui, code, 120.0);
@@ -234,7 +234,7 @@ impl HearthApp {
                                     ui.add(egui::Label::new(RichText::new(code).monospace().size(11.0)).wrap());
                                     if ui.add(accent_button("Copy code")).clicked() {
                                         ui.ctx().copy_text(code.clone());
-                                        self.toasts.push(Toast { text: "Invite code copied".into(), at: Instant::now() });
+                                        self.toasts.push(Toast { text: "Server code copied".into(), at: Instant::now() });
                                     }
                                 });
                             });

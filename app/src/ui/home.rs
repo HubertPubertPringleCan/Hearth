@@ -64,6 +64,7 @@ impl HearthApp {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Hearth").size(40.0).strong().color(C_TEXT));
+                ui.label(RichText::new(format!("version {}", env!("CARGO_PKG_VERSION"))).size(11.5).color(C_MUTED));
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new("Your own place to talk, share files and stream your screen, hosted right on this computer.")
@@ -200,7 +201,7 @@ impl HearthApp {
                             data_dir: hosting::new_server_dir(),
                             ..Default::default()
                         };
-                        self.host_edit = Some((usize::MAX, cfg, false));
+                        self.host_edit = Some((usize::MAX, cfg, true));
                     }
                 });
             });
@@ -506,7 +507,7 @@ impl HearthApp {
                         Err(e) => self.host_error = Some(e),
                     }
                 }
-                if status.is_some() && ui.add(accent_button("🔗 Invite")).on_hover_text("Make a code a friend pastes into Hearth to join").clicked() {
+                if status.is_some() && ui.add(accent_button("🔗 Invite")).on_hover_text("Make a server code a friend pastes into Join a server").clicked() {
                     self.open_invite(ctx, i);
                 }
                 if ui.button("⚙ Settings").clicked() {
@@ -599,7 +600,8 @@ impl HearthApp {
                 } else {
                     cfg.upnp = false;
                 }
-                ui.checkbox(&mut autostart, "Start this server when I log in");
+                ui.checkbox(&mut autostart, "Start this server when the computer starts")
+                    .on_hover_text("It keeps running after you close Hearth or log out, and starts again by itself if it ever stops unexpectedly.");
                 ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(C_MUTED));
                 let clash = self.settings.hosted.iter().enumerate().any(|(i, h)| i != idx && h.port == cfg.port);
                 if clash {
@@ -643,7 +645,7 @@ impl HearthApp {
         card_frame().show(ui, |ui| {
             ui.set_width(w - 40.0);
             ui.label(RichText::new("🔗  Join a server").size(20.0).strong());
-            ui.label(RichText::new("Paste the invite code your friend sent (or their server address).").color(C_MUTED));
+            ui.label(RichText::new("Paste the server code your friend sent, or type their server's address.").color(C_MUTED));
             ui.add_space(10.0);
             let mut go = false;
             egui::Grid::new("joinform").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
@@ -659,8 +661,16 @@ impl HearthApp {
                     }
                 });
                 ui.end_row();
+                ui.label("Server Code\n(optional)");
+                let r = ui.add(TextEdit::singleline(&mut self.join_code).hint_text("the code your friend sent").desired_width(f32::INFINITY));
+                go |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                ui.end_row();
+                let code = self.join_code.trim().to_string();
+                let invite = (!code.is_empty()).then(|| crate::mesh::decode_invite(&code)).flatten();
                 ui.label("Address");
-                let r = ui.add(TextEdit::singleline(&mut self.join_addr).hint_text("invite code or address").desired_width(f32::INFINITY));
+                // A server code carries the address, so the address box isn't needed with one.
+                let hint = if invite.is_some() { "not needed: the code has it" } else { "e.g. 100.101.102.103:7777" };
+                let r = ui.add_enabled(invite.is_none(), TextEdit::singleline(&mut self.join_addr).hint_text(hint).desired_width(f32::INFINITY));
                 go |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 ui.end_row();
                 ui.label("Password");
@@ -680,12 +690,14 @@ impl HearthApp {
                 }
                 let busy = self.probe.as_ref().map_or(false, |p| p.lock().unwrap().is_none());
                 if ui
-                    .add_enabled(!busy && !self.join_addr.trim().is_empty(), egui::Button::new("Test connection").min_size(vec2(0.0, 34.0)))
+                    .add_enabled(!busy && !(self.join_addr.trim().is_empty() && self.join_code.trim().is_empty()), egui::Button::new("Test connection").min_size(vec2(0.0, 34.0)))
                     .on_hover_text("Check that a Hearth server answers at this address, without joining")
                     .clicked()
                 {
                     let cell = Arc::new(std::sync::Mutex::new(None));
-                    let (c2, addr, ctx2) = (cell.clone(), self.join_addr.trim().to_string(), ctx.clone());
+                    // With a server code, test the address inside it.
+                    let addr = crate::mesh::decode_invite(self.join_code.trim()).map(|i| i.a).unwrap_or_else(|| self.join_addr.trim().to_string());
+                    let (c2, ctx2) = (cell.clone(), ctx.clone());
                     std::thread::spawn(move || {
                         *c2.lock().unwrap() = Some(crate::client::probe(&addr));
                         ctx2.request_repaint();
@@ -707,8 +719,11 @@ impl HearthApp {
                     None => {}
                 }
             }
-            if let Some(inv) = crate::mesh::decode_invite(&self.join_addr) {
-                ui.label(RichText::new(format!("🔗 Invite to \"{}\": Join sets everything up, no sign-in needed.", inv.n)).color(C_GREEN).size(12.5));
+            let code = self.join_code.trim();
+            if let Some(inv) = crate::mesh::decode_invite(if code.is_empty() { &self.join_addr } else { code }) {
+                ui.label(RichText::new(format!("🔗 Server code for \"{}\": Join sets everything up, no sign-in needed.", inv.n)).color(C_GREEN).size(12.5));
+            } else if !code.is_empty() {
+                ui.label(RichText::new("✖ That isn't a Hearth server code. Copy the whole code your friend sent.").color(C_LIVE).size(12.5));
             }
             if let Some(p) = self.mesh_progress.lock().unwrap().clone() {
                 ui.horizontal(|ui| {
@@ -718,7 +733,12 @@ impl HearthApp {
             }
             if go {
                 self.settings.save();
-                if let Some(inv) = crate::mesh::decode_invite(&self.join_addr) {
+                let code = self.join_code.trim().to_string();
+                if let Some(inv) = (!code.is_empty()).then(|| crate::mesh::decode_invite(&code)).flatten() {
+                    self.accept_invite(ctx, inv);
+                } else if !code.is_empty() {
+                    self.toast("That server code isn't complete. Copy the whole code your friend sent.");
+                } else if let Some(inv) = crate::mesh::decode_invite(&self.join_addr) {
                     self.accept_invite(ctx, inv);
                 } else {
                     let (a, p) = (self.join_addr.clone(), self.join_password.clone());

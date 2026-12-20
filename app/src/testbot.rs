@@ -174,6 +174,11 @@ fn run(
     let mut reader = BufReader::new(stream);
     let mut me = 0u32;
     let mut my_call: Option<u32> = None;
+    let mut hear_decoder: Option<Option<crate::opus::Decoder>> = None;
+    if std::env::var_os("HEARTH_TEST_HEAR").is_some() {
+        println!("test person listening");
+    }
+    let (mut heard_frames, mut heard_peak) = (0u64, -100.0f32);
     let mut voice: Vec<u32> = Vec::new();
     let mut test_stream: Option<TestStream> = None;
     loop {
@@ -189,6 +194,25 @@ fn run(
                 let codec = body[4];
                 if codec & AUDIO_FLAG_STREAM == 0 {
                     echo.lock().unwrap().push_back((Instant::now() + ECHO_DELAY, body[4..].to_vec()));
+                    // Report what's heard (for checking voice and the soundboard end to end).
+                    if std::env::var_os("HEARTH_TEST_HEAR").is_some() {
+                        let data = &body[5..];
+                        let pcm = match codec & !AUDIO_FLAG_STREAM {
+                            AUDIO_CODEC_OPUS => hear_decoder.get_or_insert_with(|| crate::opus::Decoder::new()).as_mut().and_then(|d| d.decode(data)),
+                            _ => Some(data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()),
+                        };
+                        if heard_frames == 0 {
+                            println!("first voice packet: codec {codec}, {} bytes", data.len());
+                        }
+                        if let Some(pcm) = pcm {
+                            heard_frames += 1;
+                            heard_peak = heard_peak.max(crate::audio::rms_db(&pcm));
+                            if heard_frames % 50 == 0 {
+                                println!("heard {heard_frames} voice frames, loudest {heard_peak:.1} dBFS");
+                                heard_peak = -100.0;
+                            }
+                        }
+                    }
                 }
             }
             KIND_JSON => {

@@ -74,6 +74,25 @@ pub fn start(cfg: &ServerConfig) -> Result<(), String> {
     }
     write_config(cfg)?;
     let _ = std::fs::remove_file(cfg.data_dir.join("status.json"));
+    // A server that starts with the computer is run by systemd, so it's looked after the same
+    // way when started from here.
+    if service_installed(cfg) {
+        let unit = unit_name(cfg).unwrap_or_default();
+        let _ = refresh_server_program();
+        systemctl(&["start", &unit]).map_err(|e| format!("The host didn't start: {e}"))?;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            if status(cfg).is_some() {
+                return Ok(());
+            }
+        }
+        let why = Command::new("journalctl")
+            .args(["--user", "-u", &unit, "-n", "1", "-o", "cat", "--no-pager"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        return Err(format!("The host didn't start{}", if why.is_empty() { ".".into() } else { format!(": {why}") }));
+    }
     let log_path = cfg.data_dir.join("server.log");
     // The log is best-effort: a folder this window may only read still lets the server run.
     let (log, log2): (Stdio, Stdio) = match std::fs::File::create(&log_path).and_then(|f| Ok((f.try_clone()?, f))) {
@@ -277,18 +296,144 @@ pub fn restart(old: &ServerConfig, new: &ServerConfig) -> Result<(), String> {
     start(new)
 }
 
+// ---------------------------------------------------------------- starting with the computer
+//
+// Where systemd runs (almost every Linux desktop), a hosted server that should start by itself is
+// a systemd user service: it starts when the computer starts (with "linger", which Hearth turns
+// on, even before anyone logs in), keeps running when Hearth closes or you log out, and is
+// started again if it ever crashes. It runs a copy of Hearth kept in Hearth's data folder, so
+// moving or deleting the downloaded AppImage doesn't break it; each newer Hearth refreshes the
+// copy. Elsewhere (or inside a sandbox) a log-in autostart entry is used instead.
+
+/// The older log-in autostart entry.
 fn autostart_file(cfg: &ServerConfig) -> Option<PathBuf> {
     let name = cfg.data_dir.file_name()?.to_string_lossy().to_string();
     Some(crate::settings::config_base().ok()?.join("autostart").join(format!("hearth-host-{name}.desktop")))
 }
 
-pub fn autostart_enabled(cfg: &ServerConfig) -> bool {
-    autostart_file(cfg).map_or(false, |p| p.exists())
+fn unit_name(cfg: &ServerConfig) -> Option<String> {
+    let name: String = cfg
+        .data_dir
+        .file_name()?
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    Some(format!("hearth-server-{name}.service"))
 }
 
-/// Start a host automatically when you log in.
+fn unit_file(cfg: &ServerConfig) -> Option<PathBuf> {
+    Some(crate::settings::config_base().ok()?.join("systemd").join("user").join(unit_name(cfg)?))
+}
+
+fn systemctl(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("systemctl").arg("--user").args(args).stdin(Stdio::null()).output().map_err(|e| format!("systemctl: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// systemd user services can be used here.
+fn have_systemd() -> bool {
+    use std::sync::OnceLock;
+    static OK: OnceLock<bool> = OnceLock::new();
+    *OK.get_or_init(|| !in_sandbox() && Path::new("/run/systemd/system").exists() && systemctl(&["--version"]).is_ok())
+}
+
+/// The copy of Hearth that background servers run.
+fn server_program() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("hearth").join("bin").join("hearth")
+}
+
+/// Put this Hearth where background servers run it, unless an identical copy is there already.
+/// The copy is written beside and renamed into place, so a server running the old one is fine.
+pub fn refresh_server_program() -> Result<PathBuf, String> {
+    let src = exe()?;
+    let dst = server_program();
+    let same = match (std::fs::metadata(&src), std::fs::metadata(&dst)) {
+        (Ok(a), Ok(b)) => a.len() == b.len() && std::fs::read(&src).ok() == std::fs::read(&dst).ok(),
+        _ => false,
+    };
+    if same {
+        return Ok(dst);
+    }
+    let dir = dst.parent().unwrap();
+    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make {}: {e}", dir.display()))?;
+    let tmp = dir.join("hearth.new");
+    std::fs::copy(&src, &tmp).map_err(|e| format!("Couldn't copy Hearth to {}: {e}", dir.display()))?;
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())?;
+    Ok(dst)
+}
+
+/// "Linger": your own services start when the computer starts, not when you log in.
+fn ensure_linger() {
+    let user = std::env::var("USER").unwrap_or_default();
+    if user.is_empty() {
+        return;
+    }
+    let on = Command::new("loginctl")
+        .args(["show-user", &user, "-p", "Linger", "--value"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "yes")
+        .unwrap_or(false);
+    if !on {
+        let ok = Command::new("loginctl").args(["enable-linger", &user]).stdin(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+        crate::settings::log_line(if ok {
+            "hosting: turned on linger, so servers start when the computer starts"
+        } else {
+            "hosting: couldn't turn on linger; servers will start when you log in"
+        });
+    }
+}
+
+fn service_installed(cfg: &ServerConfig) -> bool {
+    have_systemd() && unit_file(cfg).map_or(false, |p| p.exists())
+}
+
+pub fn autostart_enabled(cfg: &ServerConfig) -> bool {
+    service_installed(cfg) || autostart_file(cfg).map_or(false, |p| p.exists())
+}
+
+/// Start a host automatically when the computer starts (or, without systemd, when you log in).
+/// Turning it on doesn't restart a server that's already running.
 pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
-    let file = autostart_file(cfg).ok_or("No autostart folder")?;
+    let legacy = autostart_file(cfg);
+    if have_systemd() {
+        if let Some(f) = &legacy {
+            let _ = std::fs::remove_file(f);
+        }
+        let (Some(unit), Some(file)) = (unit_name(cfg), unit_file(cfg)) else { return Err("No settings folder".into()) };
+        if !enabled {
+            if file.exists() {
+                let _ = systemctl(&["disable", &unit]);
+                let _ = std::fs::remove_file(&file);
+                let _ = systemctl(&["daemon-reload"]);
+            }
+            return Ok(());
+        }
+        write_config(cfg)?;
+        let program = refresh_server_program()?;
+        let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('%', "%%").replace('"', "\\\""));
+        let text = format!(
+            "[Unit]\nDescription=Hearth server: {name}\nAfter=network-online.target\nWants=network-online.target\n\n\
+             [Service]\nExecStart={prog} --server --data {data}\nRestart=on-failure\nRestartSec=5\n\n\
+             [Install]\nWantedBy=default.target\n",
+            name = cfg.name.replace(['\n', '%'], " "),
+            prog = q(&program),
+            data = q(&cfg.data_dir),
+        );
+        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&file, text).map_err(|e| format!("Couldn't save {}: {e}", file.display()))?;
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", &unit]).map_err(|e| format!("Couldn't set the server to start with the computer: {e}"))?;
+        ensure_linger();
+        return Ok(());
+    }
+    let file = legacy.ok_or("No autostart folder")?;
     if !enabled {
         let _ = std::fs::remove_file(file);
         return Ok(());
@@ -302,6 +447,27 @@ pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
         cfg.data_dir.display()
     );
     std::fs::write(file, text).map_err(|e| e.to_string())
+}
+
+/// Run once per start of the app: servers set to start by themselves get the service form
+/// (older versions used a log-in entry), and the copy they run is brought up to this version.
+/// `first_time`: turn starting-with-the-computer on for every hosted server (new default).
+pub fn upkeep_autostart(hosted: &[ServerConfig], first_time: bool) {
+    let mut any = false;
+    for cfg in hosted {
+        let legacy = autostart_file(cfg).map_or(false, |p| p.exists());
+        if first_time || (legacy && have_systemd()) {
+            if let Err(e) = set_autostart(true, cfg) {
+                crate::settings::log_line(&format!("hosting: couldn't set \"{}\" to start with the computer: {e}", cfg.name));
+            }
+        }
+        any |= service_installed(cfg);
+    }
+    if any {
+        if let Err(e) = refresh_server_program() {
+            crate::settings::log_line(&format!("hosting: {e}"));
+        }
+    }
 }
 
 /// A folder for a new hosted server.
