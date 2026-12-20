@@ -22,6 +22,12 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// The tray icon is up (closing the window hides it only when there is a tray to get it back from).
 static TRAY_UP: AtomicBool = AtomicBool::new(false);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
+/// "Check for updates" was chosen in the tray menu.
+static CHECK_UPDATES: AtomicBool = AtomicBool::new(false);
+
+pub fn take_update_request() -> bool {
+    CHECK_UPDATES.swap(false, Ordering::Relaxed)
+}
 
 pub fn available() -> bool {
     TRAY_UP.load(Ordering::Relaxed)
@@ -262,6 +268,19 @@ impl ksni::Tray for HearthTray {
                 label: "Hide to tray".into(),
                 activate: Box::new(|_| {
                     std::thread::spawn(hide_window);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Check for updates".into(),
+                icon_name: "system-software-update".into(),
+                activate: Box::new(|_| {
+                    CHECK_UPDATES.store(true, Ordering::Relaxed);
+                    std::thread::spawn(show_window);
+                    if let Some(ctx) = CTX.get() {
+                        ctx.request_repaint();
+                    }
                 }),
                 ..Default::default()
             }

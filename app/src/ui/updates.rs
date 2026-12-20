@@ -73,8 +73,83 @@ impl HearthApp {
         }
     }
 
-    /// Automatic checks (on by default).
+    /// Under the title on the home screen: the version, a "Check for updates" button and how
+    /// that's going.
+    pub(super) fn version_row(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let state = self.update.lock().unwrap().clone();
+        let small = |t: &str| RichText::new(t).size(11.5);
+        // Lay it out once off-screen to measure it, so the row can be centred.
+        let draw = |me: &mut Self, ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(small(&format!("version {}", update::current())).color(C_MUTED));
+            match &state {
+                UpdateState::Checking => {
+                    ui.add(egui::Spinner::new().size(11.0));
+                    ui.label(small("Checking…").color(C_MUTED));
+                }
+                UpdateState::Downloading { info, got } => {
+                    let pct = if info.size > 0 { got.load(Ordering::Relaxed) * 100 / info.size } else { 0 };
+                    ui.add(egui::Spinner::new().size(11.0));
+                    ui.label(small(&format!("Downloading {} · {}%", info.version, pct.min(100))).color(C_ACCENT));
+                    ctx.request_repaint_after(Duration::from_millis(200));
+                }
+                UpdateState::Ready { info, path } => {
+                    ui.label(small(&format!("✔ {} is ready", info.version)).color(C_GREEN));
+                    if ui.add(egui::Button::new(small("Restart now").strong()).fill(C_ACCENT).small()).clicked() {
+                        let p = path.clone();
+                        me.restart_into_update(&ctx, &p);
+                    }
+                }
+                UpdateState::Available { info, installable } => {
+                    ui.label(small(&format!("⬆ {} is out", info.version)).color(C_ACCENT));
+                    let (label, url) = if *installable { ("Download and install", None) } else { ("Download page", Some(update::releases_page())) };
+                    if ui.add(egui::Button::new(small(label)).small()).clicked() {
+                        match url {
+                            Some(u) => ctx.open_url(egui::OpenUrl::new_tab(u)),
+                            None => me.start_download(&ctx, info.clone()),
+                        }
+                    }
+                }
+                other => {
+                    match other {
+                        UpdateState::UpToDate => {
+                            ui.label(small("✔ up to date").color(C_GREEN));
+                        }
+                        UpdateState::Failed(e) => {
+                            ui.label(small("✖ couldn't update").color(C_LIVE)).on_hover_text(e);
+                        }
+                        _ => {}
+                    }
+                    if ui.add(egui::Button::new(small("⟳ Check for updates")).small()).clicked() {
+                        me.check_for_update(&ctx, me.settings.auto_update);
+                    }
+                }
+            }
+        };
+        let id = ui.id().with("version-row-width");
+        let w: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(260.0);
+        let avail = ui.available_width();
+        let r = ui
+            .allocate_ui_with_layout(vec2(avail, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add_space(((avail - w) / 2.0).max(0.0));
+                let start = ui.cursor().min.x;
+                draw(self, ui);
+                ui.cursor().min.x - start
+            })
+            .inner;
+        if (r - w).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(id, r));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Automatic checks (on by default), and "Check for updates" from the tray.
     pub(super) fn update_upkeep(&mut self, ctx: &egui::Context) {
+        if crate::tray::take_update_request() {
+            self.open_settings(SettingsTab::Updates);
+            self.check_for_update(ctx, self.settings.auto_update);
+        }
         // Tests point HEARTH_UPDATE_URL at a local copy and check at once.
         let test = std::env::var_os("HEARTH_UPDATE_URL").is_some();
         if (self.screenshot.is_some() && !test) || !self.settings.auto_update {
@@ -201,8 +276,8 @@ impl HearthApp {
         }
         ui.add_space(8.0);
         let busy = matches!(state, UpdateState::Checking | UpdateState::Downloading { .. });
-        if !matches!(state, UpdateState::Ready { .. }) && ui.add_enabled(!busy, egui::Button::new("Check now")).clicked() {
-            self.check_for_update(ctx, false);
+        if !matches!(state, UpdateState::Ready { .. }) && ui.add_enabled(!busy, egui::Button::new("⟳ Check for updates")).clicked() {
+            self.check_for_update(ctx, self.settings.auto_update);
         }
     }
 }

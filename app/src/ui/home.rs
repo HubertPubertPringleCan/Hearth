@@ -64,7 +64,7 @@ impl HearthApp {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Hearth").size(40.0).strong().color(C_TEXT));
-                ui.label(RichText::new(format!("version {}", env!("CARGO_PKG_VERSION"))).size(11.5).color(C_MUTED));
+                self.version_row(ui);
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new("Your own place to talk, share files and stream your screen, hosted right on this computer.")
