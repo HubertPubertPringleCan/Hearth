@@ -1,6 +1,6 @@
 [package]
 name = "hearth"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "Hearth: a lightweight self-hosted chat, voice and screen-sharing app"
 
