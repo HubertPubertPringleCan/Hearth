@@ -50,19 +50,76 @@ fn socket_path() -> PathBuf {
 
 /// If Hearth's window is already open, ask it to come forward and return true (this copy should
 /// then exit). Otherwise return false.
+///
+/// A newer Hearth takes over from an older one instead: the older copy quits and this one starts,
+/// so installing a new version and opening it shows the new version even while the old one sits
+/// in the tray. Copies up to 1.0.2 answer just "ok" and don't know how to step aside, so they are
+/// asked to stop (SIGTERM) by process id.
 pub fn hand_over_to_running() -> bool {
-    match UnixStream::connect(socket_path()) {
-        Ok(mut s) => {
-            let _ = s.write_all(b"show\n");
-            let mut ack = [0u8; 2];
-            let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-            s.read(&mut ack).map(|n| n > 0).unwrap_or(false)
+    let Ok(mut s) = UnixStream::connect(socket_path()) else { return false };
+    let _ = s.write_all(format!("show {}\n", env!("CARGO_PKG_VERSION")).as_bytes());
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let mut buf = [0u8; 64];
+    let n = s.read(&mut buf).unwrap_or(0);
+    let reply = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+    if n == 0 {
+        return false; // nobody really answering: start normally
+    }
+    if reply == "quit" {
+        crate::settings::log_line("an older Hearth was open; it's making way for this one");
+        wait_until_gone(None);
+        return false;
+    }
+    if reply == "ok" {
+        // A copy from before versions were exchanged, so older than this one.
+        if let Some(pid) = peer_pid(&s).filter(|&p| is_hearth(p)) {
+            crate::settings::log_line(&format!("an older Hearth (process {pid}) was open; stopping it for this one"));
+            drop(s);
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            wait_until_gone(Some(pid));
+            return false;
         }
-        Err(_) => false,
+    }
+    true
+}
+
+/// Wait (up to 10 s) for the older copy to be gone: its process, or its answering the socket.
+fn wait_until_gone(pid: Option<i32>) {
+    for i in 0..100 {
+        let gone = match pid {
+            Some(p) => (unsafe { libc::kill(p, 0) }) != 0,
+            None => UnixStream::connect(socket_path()).is_err(),
+        };
+        if gone {
+            return;
+        }
+        if i == 50 {
+            if let Some(p) = pid {
+                unsafe { libc::kill(p, libc::SIGKILL) };
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
 
-/// Listen for later copies asking this one to show its window.
+/// The process on the other end of a local socket.
+fn peer_pid(s: &UnixStream) -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred as *mut _ as *mut libc::c_void, &mut len) };
+    (r == 0 && cred.pid > 0 && cred.uid == unsafe { libc::getuid() }).then_some(cred.pid)
+}
+
+/// That process is a Hearth window (not something else that took the socket's name).
+fn is_hearth(pid: i32) -> bool {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    let args = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    comm.trim() == "hearth" && !String::from_utf8_lossy(&args).contains("--server")
+}
+
+/// Listen for later copies asking this one to show its window (or, when they're a newer
+/// version, to make way for them).
 fn listen_for_other_copies() {
     let path = socket_path();
     let _ = std::fs::remove_file(&path);
@@ -70,11 +127,21 @@ fn listen_for_other_copies() {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut s = stream;
-            let mut buf = [0u8; 16];
-            if s.read(&mut buf).is_ok() {
-                show_window();
-                let _ = s.write_all(b"ok");
+            let mut buf = [0u8; 64];
+            let Ok(n) = s.read(&mut buf) else { continue };
+            let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+            let theirs = msg.trim().strip_prefix("show").map(str::trim).unwrap_or("");
+            if !theirs.is_empty() && crate::update::newer(theirs, env!("CARGO_PKG_VERSION")) {
+                crate::settings::log_line(&format!("Hearth {theirs} was opened; this {} is making way", env!("CARGO_PKG_VERSION")));
+                let _ = s.write_all(b"quit");
+                drop(s);
+                drop(listener);
+                let _ = std::fs::remove_file(&path);
+                quit();
+                return;
             }
+            show_window();
+            let _ = s.write_all(format!("ok {}", env!("CARGO_PKG_VERSION")).as_bytes());
         }
     });
 }

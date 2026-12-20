@@ -132,7 +132,7 @@ NVENC 181 fps (~2 s CPU), VA-API 54 fps (~1.2 s CPU, lightest on the processor),
 |---|---|---|
 | System tray | Flame icon (StatusNotifierItem); click shows or hides; menu Show / Hide to tray / Quit | person's request |
 | Close button | Hides to the tray (on KDE Wayland via KWin: minimized and off the taskbar; X11 hidden; other Wayland minimized); setting "Closing the window keeps Hearth running in the system tray", on by default | person's request |
-| One copy | Opening Hearth again brings the running window forward (local socket `$XDG_RUNTIME_DIR/hearth-window.sock`) | rule |
+| One copy | Opening Hearth again brings the running window forward (local socket `$XDG_RUNTIME_DIR/hearth-window.sock`, message `show <version>`). Opening a newer version makes an older running copy quit and the new one start (copies up to 1.0.2 don't understand that and get SIGTERM, then SIGKILL after 5 s) | rule |
 | Offline check | A TCP connection to 1.1.1.1, 8.8.8.8 or 9.9.9.9 port 443 within 2 s (nothing sent); every 15 s, every 4 s while offline | estimated |
 | Offline screen | Red warning sign and "You're offline"; the rest of the home screen greyed out until back online or "Use Hearth offline anyway" | person's request |
 | File picker | Opened on top of Hearth's window; failures shown instead of ignored; a new press always opens a new picker | rule |
