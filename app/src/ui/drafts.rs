@@ -177,7 +177,7 @@ impl HearthApp {
                 }
                 let (rect, resp) = ui.allocate_exact_size(vec2(CARD, CARD), Sense::hover());
                 let p = ui.painter_at(rect);
-                p.rect_filled(rect, CornerRadius::same(8), C_INPUT);
+                p.rect_filled(rect, CornerRadius::same(8), c_input());
                 match &d.tex {
                     Some(tex) => {
                         let s = tex.size_vec2();
@@ -187,12 +187,12 @@ impl HearthApp {
                     }
                     None => {
                         let icon = if d.image { "🖼" } else { "📄" };
-                        p.text(rect.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, icon, egui::FontId::proportional(26.0), C_MUTED);
+                        p.text(rect.center() - vec2(0.0, 10.0), Align2::CENTER_CENTER, icon, egui::FontId::proportional(26.0), c_muted());
                         let mut short: String = d.name.chars().take(12).collect();
                         if d.name.chars().count() > 12 {
                             short.push('…');
                         }
-                        p.text(rect.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, short, egui::FontId::proportional(11.0), C_TEXT);
+                        p.text(rect.center() + vec2(0.0, 18.0), Align2::CENTER_CENTER, short, egui::FontId::proportional(11.0), c_text());
                     }
                 }
                 resp.on_hover_text(format!("{} · {}", d.name, human_size(d.size)));
@@ -221,9 +221,11 @@ impl HearthApp {
         if list.is_empty() {
             return false;
         }
-        let mut text = Some(text);
+        let (text, emojis) = self.with_emojis(&text);
+        let mut text = Some((text, emojis));
         for d in list {
-            client.upload(d.path, channel, text.take().unwrap_or_default());
+            let (text, emojis) = text.take().unwrap_or_default();
+            client.upload(d.path, channel, text, emojis);
         }
         true
     }
@@ -239,7 +241,7 @@ impl HearthApp {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-overlay")));
         p.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(150));
         let card = Rect::from_center_size(screen.center(), vec2(360.0, 120.0));
-        p.rect_filled(card, CornerRadius::same(14), C_ACCENT_DARK);
+        p.rect_filled(card, CornerRadius::same(14), c_accent_dark());
         p.text(card.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "📎", egui::FontId::proportional(30.0), Color32::WHITE);
         p.text(card.center() + vec2(0.0, 24.0), Align2::CENTER_CENTER, "Drop to add to your message", egui::FontId::proportional(17.0), Color32::WHITE);
     }

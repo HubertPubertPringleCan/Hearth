@@ -81,8 +81,8 @@ pub struct AudioEngine {
     children: Arc<Mutex<Vec<Child>>>,
     pub error: Arc<Mutex<Option<String>>>,
     pub has_mic: bool,
-    /// Soundboard samples still to play (48 kHz mono), mixed into what you send.
-    board: Arc<Mutex<VecDeque<i16>>>,
+    /// The soundboard sound playing (48 kHz mono) and how far it is, mixed into what you send.
+    board: Arc<Mutex<Option<(Arc<Vec<i16>>, usize)>>>,
 }
 
 impl AudioEngine {
@@ -98,7 +98,7 @@ impl AudioEngine {
             children: Arc::new(Mutex::new(Vec::new())),
             error: Arc::new(Mutex::new(None)),
             has_mic: with_mic,
-            board: Arc::new(Mutex::new(VecDeque::new())),
+            board: Arc::new(Mutex::new(None)),
         };
         if with_mic {
             match spawn_mic() {
@@ -129,14 +129,17 @@ impl AudioEngine {
                             // but not deafened); you hear it too.
                             let sound: Option<Vec<i16>> = {
                                 let mut b = board.lock().unwrap();
-                                if b.is_empty() {
-                                    None
-                                } else {
-                                    let n = b.len().min(pcm.len());
-                                    let mut f: Vec<i16> = b.drain(..n).collect();
+                                let next = b.as_mut().map(|(s, at)| {
+                                    let end = (*at + pcm.len()).min(s.len());
+                                    let mut f = s[*at..end].to_vec();
                                     f.resize(pcm.len(), 0);
-                                    Some(f)
+                                    *at = end;
+                                    (f, end == s.len())
+                                });
+                                if next.as_ref().is_some_and(|(_, last)| *last) {
+                                    *b = None;
                                 }
+                                next.map(|(f, _)| f)
                             };
                             let sound = sound.filter(|_| !s.deafened);
                             if let Some(f) = &sound {
@@ -309,23 +312,21 @@ impl AudioEngine {
 
     /// Play a soundboard sound into the call (replacing one still playing). False when there's
     /// no microphone stream to carry it.
-    pub fn play_sound(&self, pcm: &[i16]) -> bool {
+    pub fn play_sound(&self, pcm: &Arc<Vec<i16>>) -> bool {
         if !self.has_mic {
             return false;
         }
-        let mut b = self.board.lock().unwrap();
-        b.clear();
-        b.extend(pcm.iter().copied());
+        *self.board.lock().unwrap() = Some((pcm.clone(), 0));
         true
     }
 
     pub fn stop_sound(&self) {
-        self.board.lock().unwrap().clear();
+        *self.board.lock().unwrap() = None;
     }
 
     /// Seconds of soundboard sound left to play.
     pub fn sound_left(&self) -> f32 {
-        self.board.lock().unwrap().len() as f32 / opus::SAMPLE_RATE as f32
+        self.board.lock().unwrap().as_ref().map_or(0.0, |(s, at)| (s.len() - at) as f32 / opus::SAMPLE_RATE as f32)
     }
 
     pub fn update(&self, f: impl FnOnce(&mut VoiceSettings)) {

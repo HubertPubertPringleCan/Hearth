@@ -2,7 +2,13 @@
 //! half-size colour plane); they are uploaded as two small textures and turned into colours by a
 //! shader while egui paints, so the processor never converts or copies a picture into RGBA. At 4K
 //! that is 12 MB per picture instead of 33 MB, uploaded once instead of copied three times.
+//!
+//! Whoever watches can also have the picture made better on their own graphics card, whatever
+//! quality is being sent: "sharpen" (AMD's FSR 1 upscaler) and "smooth motion" (pictures made in
+//! between the real ones, following what moves). Neither costs the person sharing anything.
 
+use super::shaders;
+use super::watch::Place;
 use crate::media::{nv12_size, VideoFrame};
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
@@ -11,6 +17,43 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// How to show a stream.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Look {
+    /// The part of the picture to show: left, top, width and height, from 0 to 1.
+    pub part: [f32; 4],
+    pub sharpen: bool,
+    pub smooth: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { part: [0.0, 0.0, 1.0, 1.0], sharpen: false, smooth: false }
+    }
+}
+
+/// Blocks of 8 pixels at the finest step; each coarser step doubles that.
+const FINEST: i32 = 1;
+const COARSEST: i32 = 5;
+/// Longer than this between two pictures is a pause (a still screen), not motion.
+const PAUSE: Duration = Duration::from_millis(110);
+
+/// A texture that can be drawn into.
+struct Canvas {
+    tex: glow::Texture,
+    fbo: glow::Framebuffer,
+    size: (i32, i32),
+}
+
+/// When pictures come in, evened out: networks deliver them a little early or late.
+struct Pace {
+    due: Instant,
+    period: f32,
+    /// Screen updates since the last picture, and on average.
+    draws: u32,
+    draws_per_picture: f32,
+}
+
 /// Textures for one stream, kept on the graphics card between pictures.
 struct StreamTextures {
     y: glow::Texture,
@@ -18,18 +61,47 @@ struct StreamTextures {
     size: (u32, u32),
     seq: u64,
     used: Instant,
+    /// The newest picture and the one before in colour (only while something needs them).
+    colour: [Option<Canvas>; 2],
+    /// Which of the two is the newest, and how many are filled.
+    newest: usize,
+    filled: usize,
+    motion: Vec<Canvas>,
+    motion_for: u64,
+    between: Option<Canvas>,
+    large: Option<Canvas>,
+    pace: Option<Pace>,
 }
 
-/// The shader and textures. Made on first use (inside a paint callback, where the GL context is).
+struct Programs {
+    convert: glow::Program,
+    copy: glow::Program,
+    easu: glow::Program,
+    rcas: glow::Program,
+    motion: glow::Program,
+    between: glow::Program,
+}
+
+/// The shaders and textures. Made on first use (inside a paint callback, where the GL context is).
 struct Gl {
-    program: glow::Program,
+    p: Programs,
     vao: glow::VertexArray,
-    streams: HashMap<u32, StreamTextures>,
+    streams: HashMap<(usize, Place), StreamTextures>,
+    /// Motion needs textures with fractions; without them "smooth motion" isn't offered.
+    no_motion: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct VideoRenderer {
     gl: Arc<Mutex<Option<Result<Gl, String>>>>,
+    /// Pictures shown per second with smooth motion, by stream (only while it adds any).
+    shown: Arc<Mutex<HashMap<usize, Shown>>>,
+}
+
+struct Shown {
+    since: Instant,
+    count: u32,
+    per_second: f32,
 }
 
 /// HEARTH_VIDEO_DEBUG: log picture contents and GL state now and then (for checking the renderer).
@@ -41,57 +113,48 @@ fn debug() -> bool {
 /// Streams not drawn for this long give their textures back.
 const IDLE_TEXTURES: Duration = Duration::from_secs(5);
 
-const VERTEX: &str = r#"
-const vec2 corners[4] = vec2[4](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
-out vec2 v_uv;
-void main() {
-    vec2 p = corners[gl_VertexID];
-    v_uv = vec2((p.x + 1.0) * 0.5, 1.0 - (p.y + 1.0) * 0.5);
-    gl_Position = vec4(p, 0.0, 1.0);
-}
-"#;
-
-// BT.709, limited range: what every Hearth encoder is told to produce.
-const FRAGMENT: &str = r#"
-uniform sampler2D u_y;
-uniform sampler2D u_uv;
-in vec2 v_uv;
-out vec4 out_color;
-void main() {
-    float y = (texture(u_y, v_uv).r - 16.0 / 255.0) * (255.0 / 219.0);
-    vec2 c = (texture(u_uv, v_uv).rg - 128.0 / 255.0) * (255.0 / 224.0);
-    vec3 rgb = vec3(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x);
-    out_color = vec4(clamp(rgb, 0.0, 1.0), 1.0);
-}
-"#;
-
-unsafe fn compile(gl: &glow::Context, header: &str) -> Result<Gl, String> {
+unsafe fn program(gl: &glow::Context, header: &str, name: &str, fragment: &str) -> Result<glow::Program, String> {
     unsafe {
         let program = gl.create_program()?;
-        let mut shaders = Vec::new();
-        for (kind, body, extra) in [
-            (glow::VERTEX_SHADER, VERTEX, ""),
-            (glow::FRAGMENT_SHADER, FRAGMENT, "precision mediump float;\n"),
-        ] {
+        let mut made = Vec::new();
+        for (kind, body) in [(glow::VERTEX_SHADER, shaders::VERTEX), (glow::FRAGMENT_SHADER, fragment)] {
             let sh = gl.create_shader(kind)?;
-            gl.shader_source(sh, &format!("{header}\n{extra}{body}"));
+            gl.shader_source(sh, &format!("{header}\nprecision highp float;\nprecision highp int;\n{body}"));
             gl.compile_shader(sh);
             if !gl.get_shader_compile_status(sh) {
-                return Err(gl.get_shader_info_log(sh));
+                return Err(format!("{name}: {}", gl.get_shader_info_log(sh)));
             }
             gl.attach_shader(program, sh);
-            shaders.push(sh);
+            made.push(sh);
         }
         gl.link_program(program);
         if !gl.get_program_link_status(program) {
-            return Err(gl.get_program_info_log(program));
+            return Err(format!("{name}: {}", gl.get_program_info_log(program)));
         }
-        for sh in shaders {
+        for sh in made {
             gl.detach_shader(program, sh);
             gl.delete_shader(sh);
         }
-        let vao = gl.create_vertex_array()?;
-        Ok(Gl { program, vao, streams: HashMap::new() })
+        // The textures' places never change.
+        gl.use_program(Some(program));
+        for (i, n) in ["u_a", "u_b", "u_coarse"].iter().enumerate() {
+            gl.uniform_1_i32(gl.get_uniform_location(program, n).as_ref(), i as i32);
+        }
+        Ok(program)
+    }
+}
+
+unsafe fn compile(gl: &glow::Context, header: &str) -> Result<Gl, String> {
+    unsafe {
+        let p = Programs {
+            convert: program(gl, header, "convert", shaders::CONVERT)?,
+            copy: program(gl, header, "copy", shaders::COPY)?,
+            easu: program(gl, header, "easu", shaders::EASU)?,
+            rcas: program(gl, header, "rcas", shaders::RCAS)?,
+            motion: program(gl, header, "motion", shaders::MOTION)?,
+            between: program(gl, header, "between", shaders::BETWEEN)?,
+        };
+        Ok(Gl { p, vao: gl.create_vertex_array()?, streams: HashMap::new(), no_motion: false })
     }
 }
 
@@ -111,12 +174,53 @@ unsafe fn new_texture(gl: &glow::Context) -> Result<glow::Texture, String> {
     }
 }
 
+impl Canvas {
+    unsafe fn new(gl: &glow::Context, size: (i32, i32), fractions: bool) -> Result<Canvas, String> {
+        unsafe {
+            gl.active_texture(glow::TEXTURE0);
+            let tex = new_texture(gl)?;
+            let (internal, kind) = if fractions { (glow::RGBA16F, glow::HALF_FLOAT) } else { (glow::RGBA8, glow::UNSIGNED_BYTE) };
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, internal as i32, size.0, size.1, 0, glow::RGBA, kind, glow::PixelUnpackData::Slice(None));
+            let fbo = gl.create_framebuffer()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+            let c = Canvas { tex, fbo, size };
+            if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                c.delete(gl);
+                return Err("this graphics driver can't draw into that kind of texture".into());
+            }
+            Ok(c)
+        }
+    }
+
+    /// The canvas in `slot`, made (again) if it's missing or another size.
+    unsafe fn ensure<'a>(gl: &glow::Context, slot: &'a mut Option<Canvas>, size: (i32, i32)) -> Result<&'a Canvas, String> {
+        unsafe {
+            if slot.as_ref().is_none_or(|c| c.size != size) {
+                if let Some(c) = slot.take() {
+                    c.delete(gl);
+                }
+                *slot = Some(Canvas::new(gl, size, false)?);
+            }
+            Ok(slot.as_ref().unwrap())
+        }
+    }
+
+    unsafe fn delete(&self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_framebuffer(self.fbo);
+            gl.delete_texture(self.tex);
+        }
+    }
+}
+
 /// Upload a new picture into the stream's two textures (re-making them when the size changed).
 unsafe fn upload(gl: &glow::Context, st: &mut StreamTextures, f: &VideoFrame) {
     unsafe {
         let (w, h) = (f.width as i32, f.height as i32);
         let y_len = (f.width * f.height) as usize;
         let realloc = st.size != (f.width, f.height);
+        gl.active_texture(glow::TEXTURE0);
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
         gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
         for (tex, internal, format, tw, th, data) in [
@@ -132,17 +236,239 @@ unsafe fn upload(gl: &glow::Context, st: &mut StreamTextures, f: &VideoFrame) {
             }
         }
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        if realloc {
+            st.filled = 0;
+        }
         st.size = (f.width, f.height);
         st.seq = f.seq;
     }
 }
 
+impl Pace {
+    /// A picture arrived at `at`.
+    fn arrived(pace: &mut Option<Pace>, at: Instant) {
+        match pace {
+            Some(p) => {
+                let expected = p.due + Duration::from_secs_f32(p.period);
+                let gap = at.saturating_duration_since(p.due);
+                let off = at.saturating_duration_since(expected).as_secs_f32() - expected.saturating_duration_since(at).as_secs_f32();
+                if gap > PAUSE || off.abs() > p.period.max(0.004) * 1.5 {
+                    // After a pause, or far off: start over from here.
+                    if gap <= PAUSE {
+                        p.period += (gap.as_secs_f32() - p.period) * 0.3;
+                    }
+                    p.due = at;
+                } else {
+                    p.period = (p.period + off * 0.05).clamp(0.002, PAUSE.as_secs_f32());
+                    let nudge = p.period + off * 0.15;
+                    p.due += Duration::from_secs_f32(nudge.max(0.0));
+                }
+                p.draws_per_picture += (p.draws as f32 - p.draws_per_picture) * 0.1;
+                p.draws = 0;
+            }
+            None => *pace = Some(Pace { due: at, period: 1.0 / 60.0, draws: 0, draws_per_picture: 2.0 }),
+        }
+    }
+
+    /// How far to be from the older picture (0) to the newest (1).
+    fn at(&self, now: Instant) -> f32 {
+        (now.saturating_duration_since(self.due).as_secs_f32() / self.period).clamp(0.0, 1.0)
+    }
+}
+
+impl Gl {
+    /// Run `program` over all of `to` (None: the window, at `viewport`).
+    unsafe fn draw(&self, gl: &glow::Context, program: glow::Program, textures: &[glow::Texture], to: &Target, set: &[(&str, &[f32])]) {
+        unsafe {
+            gl.use_program(Some(program));
+            gl.bind_vertex_array(Some(self.vao));
+            for (i, t) in textures.iter().enumerate().rev() {
+                gl.active_texture(glow::TEXTURE0 + i as u32);
+                gl.bind_texture(glow::TEXTURE_2D, Some(*t));
+            }
+            for (name, v) in set {
+                let at = gl.get_uniform_location(program, name);
+                match v {
+                    [a] => gl.uniform_1_f32(at.as_ref(), *a),
+                    [a, b] => gl.uniform_2_f32(at.as_ref(), *a, *b),
+                    [a, b, c, d] => gl.uniform_4_f32(at.as_ref(), *a, *b, *c, *d),
+                    _ => {}
+                }
+            }
+            let flip = gl.get_uniform_location(program, "u_flip");
+            match to {
+                Target::Canvas(c) => {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(c.fbo));
+                    gl.viewport(0, 0, c.size.0, c.size.1);
+                    gl.disable(glow::SCISSOR_TEST);
+                    gl.uniform_1_f32(flip.as_ref(), 1.0);
+                }
+                Target::Window { fbo, viewport } => {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, *fbo);
+                    gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+                    gl.enable(glow::SCISSOR_TEST);
+                    gl.uniform_1_f32(flip.as_ref(), -1.0);
+                }
+            }
+            gl.disable(glow::BLEND);
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+        }
+    }
+
+    /// The uploaded picture in colour, next to the one before it.
+    unsafe fn to_colour(&self, gl: &glow::Context, st: &mut StreamTextures) -> Result<(), String> {
+        unsafe {
+            let size = (st.size.0 as i32, st.size.1 as i32);
+            st.newest = 1 - st.newest;
+            let c = Canvas::ensure(gl, &mut st.colour[st.newest], size)?;
+            self.draw(gl, self.p.convert, &[st.y, st.uv], &Target::Canvas(c), &[("u_part", &[0.0, 0.0, 1.0, 1.0])]);
+            // Smaller and smaller copies, for finding motion.
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(c.tex));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_NEAREST as i32);
+            st.filled = (st.filled + 1).min(2);
+            Ok(())
+        }
+    }
+
+    /// Find what moved between the two pictures.
+    unsafe fn find_motion(&self, gl: &glow::Context, st: &mut StreamTextures) -> Result<(), String> {
+        unsafe {
+            let (w, h) = (st.size.0 as i32, st.size.1 as i32);
+            let grid = |level: i32| {
+                let block = 4 << level;
+                ((w + block - 1) / block, (h + block - 1) / block)
+            };
+            if st.motion.first().is_none_or(|c| c.size != grid(COARSEST)) || st.motion.last().is_none_or(|c| c.size != grid(FINEST)) {
+                for c in st.motion.drain(..) {
+                    c.delete(gl);
+                }
+                for level in (FINEST..=COARSEST).rev() {
+                    st.motion.push(Canvas::new(gl, grid(level), true)?);
+                }
+            }
+            let (Some(new), Some(old)) = (&st.colour[st.newest], &st.colour[1 - st.newest]) else { return Err("no pictures".into()) };
+            for (i, level) in (FINEST..=COARSEST).rev().enumerate() {
+                let coarse = st.motion[i.saturating_sub(1)].tex;
+                // Never read what's being drawn: the first step has nothing coarser to look at.
+                let coarse = if i == 0 { old.tex } else { coarse };
+                self.draw(
+                    gl,
+                    self.p.motion,
+                    &[old.tex, new.tex, coarse],
+                    &Target::Canvas(&st.motion[i]),
+                    &[("u_size", &[w as f32, h as f32]), ("u_level", &[level as f32]), ("u_first", &[if i == 0 { 1.0 } else { 0.0 }])],
+                );
+            }
+            st.motion_for = st.seq;
+            Ok(())
+        }
+    }
+
+    /// The picture at `t` between the last two, as a texture.
+    unsafe fn between(&self, gl: &glow::Context, st: &mut StreamTextures, t: f32) -> Result<glow::Texture, String> {
+        unsafe {
+            if st.motion_for != st.seq || st.motion.is_empty() {
+                self.find_motion(gl, st)?;
+            }
+            let size = (st.size.0 as i32, st.size.1 as i32);
+            let to = Canvas::ensure(gl, &mut st.between, size)?;
+            let (Some(new), Some(old)) = (&st.colour[st.newest], &st.colour[1 - st.newest]) else { return Err("no pictures".into()) };
+            self.draw(
+                gl,
+                self.p.between,
+                &[old.tex, new.tex, st.motion.last().unwrap().tex],
+                &Target::Canvas(to),
+                &[("u_size", &[size.0 as f32, size.1 as f32]), ("u_t", &[t])],
+            );
+            Ok(to.tex)
+        }
+    }
+
+    /// Draw `tex` (a picture of the stream's size) to `to`, upscaled and sharpened.
+    unsafe fn upscale(&self, gl: &glow::Context, st: &mut StreamTextures, tex: glow::Texture, part: [f32; 4], out: (i32, i32), to: &Target) -> Result<(), String> {
+        unsafe {
+            let large = Canvas::ensure(gl, &mut st.large, out)?;
+            let size = [st.size.0 as f32, st.size.1 as f32];
+            // Shown smaller than it is: nothing to upscale, only sharpen.
+            let grows = out.0 as f32 > size[0] * part[2] * 1.02;
+            let p = if grows { self.p.easu } else { self.p.copy };
+            self.draw(gl, p, &[tex], &Target::Canvas(large), &[("u_part", &part), ("u_size", &size)]);
+            self.draw(gl, self.p.rcas, &[large.tex], to, &[("u_size", &[out.0 as f32, out.1 as f32])]);
+            Ok(())
+        }
+    }
+}
+
+enum Target<'a> {
+    Canvas(&'a Canvas),
+    Window { fbo: Option<glow::Framebuffer>, viewport: [i32; 4] },
+}
+
+impl StreamTextures {
+    unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
+        unsafe {
+            gl.active_texture(glow::TEXTURE0);
+            Ok(StreamTextures {
+                y: new_texture(gl)?,
+                uv: new_texture(gl)?,
+                size: (0, 0),
+                seq: 0,
+                used: Instant::now(),
+                colour: [None, None],
+                newest: 0,
+                filled: 0,
+                motion: Vec::new(),
+                motion_for: 0,
+                between: None,
+                large: None,
+                pace: None,
+            })
+        }
+    }
+
+    unsafe fn delete(&mut self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_texture(self.y);
+            gl.delete_texture(self.uv);
+            self.delete_extras(gl);
+        }
+    }
+
+    /// Everything only "sharpen" and "smooth motion" need.
+    unsafe fn delete_extras(&mut self, gl: &glow::Context) {
+        unsafe {
+            let [a, b] = &mut self.colour;
+            for c in [a.take(), b.take(), self.between.take(), self.large.take()].into_iter().flatten().chain(self.motion.drain(..)) {
+                c.delete(gl);
+            }
+            self.filled = 0;
+            self.pace = None;
+        }
+    }
+}
+
+/// What a stream's picture is known by here: its place in memory (numbers of people can repeat
+/// between servers).
+fn key(frame: &Arc<Mutex<VideoFrame>>) -> usize {
+    Arc::as_ptr(frame) as *const () as usize
+}
+
 impl VideoRenderer {
-    /// Draw the latest picture of `user`'s stream into `rect` (already fitted to the picture's
-    /// shape). The upload happens only when a new picture has arrived since the last draw.
-    pub fn paint(&self, painter: &Painter, rect: Rect, user: u32, frame: Arc<Mutex<VideoFrame>>) {
+    /// Pictures shown per second when smooth motion is adding some.
+    pub fn smoothed(&self, frame: &Arc<Mutex<VideoFrame>>) -> Option<f32> {
+        self.shown.lock().unwrap().get(&key(frame)).filter(|s| s.per_second > 0.0 && s.since.elapsed() < Duration::from_secs(3)).map(|s| s.per_second)
+    }
+
+    /// Draw the latest picture of a stream into `rect` (already fitted to the shape of the part
+    /// shown). The upload happens only when a new picture has arrived since the last draw. With
+    /// `smooth`, the window must keep repainting.
+    pub fn paint(&self, painter: &Painter, rect: Rect, look: Look, place: Place, frame: Arc<Mutex<VideoFrame>>) {
         let cell = self.gl.clone();
-        let cb = egui_glow::CallbackFn::new(move |_info, p: &egui_glow::Painter| {
+        let shown = self.shown.clone();
+        let id = (key(&frame), place);
+        let cb = egui_glow::CallbackFn::new(move |info, p: &egui_glow::Painter| {
             let gl = p.gl();
             let mut guard = cell.lock().unwrap();
             if guard.is_none() {
@@ -158,54 +484,238 @@ impl VideoRenderer {
                 *guard = Some(made);
             }
             let Some(Ok(g)) = guard.as_mut() else { return };
+            let vp = info.viewport_in_pixels();
+            let viewport = [vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px];
             unsafe {
                 // Give back textures of streams nobody draws any more.
                 g.streams.retain(|_, st| {
                     let keep = st.used.elapsed() < IDLE_TEXTURES;
                     if !keep {
-                        gl.delete_texture(st.y);
-                        gl.delete_texture(st.uv);
+                        st.delete(gl);
                     }
                     keep
                 });
-                if !g.streams.contains_key(&user) {
-                    let (Ok(y), Ok(uv)) = (new_texture(gl), new_texture(gl)) else { return };
-                    g.streams.insert(user, StreamTextures { y, uv, size: (0, 0), seq: 0, used: Instant::now() });
-                }
-                let st = g.streams.get_mut(&user).unwrap();
+                let mut st = match g.streams.remove(&id) {
+                    Some(st) => st,
+                    None => match StreamTextures::new(gl) {
+                        Ok(st) => st,
+                        Err(_) => return,
+                    },
+                };
                 st.used = Instant::now();
-                {
-                    let f = frame.lock().unwrap();
-                    let fresh = f.seq != 0 && f.seq != st.seq && f.nv12.len() == nv12_size(f.width, f.height);
-                    if debug() && f.seq % 120 == 2 {
-                        let y_len = (f.width * f.height) as usize;
-                        let avg = |d: &[u8]| d.iter().step_by(97).map(|&b| b as u64).sum::<u64>() / (d.len() / 97).max(1) as u64;
-                        crate::settings::log_line(&format!("video debug: data len {} y avg {} uv avg {}", f.nv12.len(), avg(&f.nv12[..y_len.min(f.nv12.len())]), avg(&f.nv12[y_len.min(f.nv12.len())..])));
-                    }
-                    if fresh {
-                        upload(gl, st, &f);
+                let window = Target::Window { fbo: gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING), viewport };
+                let drew = g.show(gl, &mut st, &frame, look, &window);
+                if let Ok(made) = drew {
+                    let mut shown = shown.lock().unwrap();
+                    if made {
+                        let s = shown.entry(id.0).or_insert_with(|| Shown { since: Instant::now(), count: 0, per_second: 0.0 });
+                        s.count += 1;
+                        let secs = s.since.elapsed().as_secs_f32();
+                        if secs >= 1.0 {
+                            *s = Shown { since: Instant::now(), count: 0, per_second: s.count as f32 / secs };
+                        }
+                    } else if place != Place::Call {
+                        shown.remove(&id.0);
                     }
                 }
-                if st.seq == 0 {
-                    return;
+                if let Err(e) = drew {
+                    crate::settings::log_line(&format!("video: {e}"));
                 }
-                gl.use_program(Some(g.program));
-                gl.bind_vertex_array(Some(g.vao));
-                gl.active_texture(glow::TEXTURE1);
-                gl.bind_texture(glow::TEXTURE_2D, Some(st.uv));
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, Some(st.y));
-                gl.uniform_1_i32(gl.get_uniform_location(g.program, "u_y").as_ref(), 0);
-                gl.uniform_1_i32(gl.get_uniform_location(g.program, "u_uv").as_ref(), 1);
-                gl.disable(glow::BLEND);
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
                 if debug() && st.seq % 120 == 1 {
                     crate::settings::log_line(&format!("video debug: seq {} size {:?} gl error {:#x} version {:?}", st.seq, st.size, gl.get_error(), egui_glow::ShaderVersion::get(gl)));
                 }
+                g.streams.insert(id, st);
+                // As egui had it.
+                if let Target::Window { fbo, .. } = &window {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, *fbo);
+                }
+                gl.enable(glow::SCISSOR_TEST);
                 gl.enable(glow::BLEND);
+                gl.active_texture(glow::TEXTURE0);
                 gl.bind_vertex_array(None);
             }
         });
         painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+    }
+}
+
+impl Gl {
+    /// Returns whether smooth motion is adding pictures.
+    unsafe fn show(&mut self, gl: &glow::Context, st: &mut StreamTextures, frame: &Mutex<VideoFrame>, look: Look, window: &Target) -> Result<bool, String> {
+        unsafe {
+            let smooth = look.smooth && !self.no_motion;
+            let mut fresh = false;
+            {
+                let f = frame.lock().unwrap();
+                if f.seq != 0 && f.seq != st.seq && f.nv12.len() == nv12_size(f.width, f.height) {
+                    upload(gl, st, &f);
+                    crate::media::trace('p', f.seq);
+                    fresh = true;
+                    if smooth {
+                        Pace::arrived(&mut st.pace, f.arrived().unwrap_or_else(Instant::now));
+                    }
+                }
+            }
+            if st.seq == 0 {
+                return Ok(false);
+            }
+            if !look.sharpen && !smooth {
+                st.delete_extras(gl);
+                self.draw(gl, self.p.convert, &[st.y, st.uv], window, &[("u_part", &look.part)]);
+                return Ok(false);
+            }
+            if !smooth {
+                st.pace = None;
+            }
+            if fresh || st.filled == 0 {
+                self.to_colour(gl, st)?;
+            }
+            let newest = |st: &StreamTextures| st.colour[st.newest].as_ref().map(|c| c.tex).ok_or("no picture".to_string());
+            let mut tex = newest(st)?;
+            let mut made = false;
+            if let Some(p) = &mut st.pace {
+                p.draws += 1;
+                // Only when the screen updates more often than the stream: otherwise there's no
+                // room for more pictures, and waiting for the next one would only add delay.
+                if p.draws_per_picture > 1.35 && st.filled == 2 {
+                    let t = p.at(Instant::now());
+                    made = true;
+                    if t < 0.98 {
+                        match self.between(gl, st, t) {
+                            Ok(b) => tex = b,
+                            Err(e) => {
+                                self.no_motion = true;
+                                return Err(e);
+                            }
+                        }
+                    }
+                }
+            }
+            match window {
+                Target::Window { viewport, .. } if look.sharpen && viewport[2] > 0 && viewport[3] > 0 => {
+                    self.upscale(gl, st, tex, look.part, (viewport[2], viewport[3]), window)?
+                }
+                _ => self.draw(gl, self.p.copy, &[tex], window, &[("u_part", &look.part)]),
+            }
+            Ok(made)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- checking the results
+
+/// `hearth --picture-check FILE WIDTH HEIGHT OUT`: FILE holds NV12 pictures one after another. Every
+/// second one is left out and made again from its neighbours, then compared with the real one
+/// (and with just repeating or mixing the neighbours). Also upscales the first picture from half
+/// its size. Prints the scores (PSNR in dB, higher is closer) and saves example pictures.
+pub fn check(gl: &glow::Context, header: &str, file: &str, (w, h): (u32, u32), out: &str) -> Result<String, String> {
+    use crate::media::VideoFrame;
+    let data = std::fs::read(file).map_err(|e| e.to_string())?;
+    let n = nv12_size(w, h);
+    let pics: Vec<&[u8]> = data.chunks_exact(n).collect();
+    let make = |i: usize| VideoFrame::still(pics[i].to_vec(), w, h, i as u64 + 1);
+    let score = |a: &[u8], b: &[u8]| {
+        let e: f64 = a.iter().zip(b).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (a, b))| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / (a.len() as f64 * 0.75);
+        10.0 * (255.0 * 255.0 / e.max(1e-6)).log10()
+    };
+    let save = |name: &str, px: &[u8], w: u32, h: u32| image::RgbaImage::from_raw(w, h, px.to_vec()).map(|i| i.save(format!("{out}-{name}.png")));
+    let mut text = String::new();
+    unsafe {
+        let g = compile(gl, header)?;
+        let read = |c: &Canvas| {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(c.fbo));
+            let mut px = vec![0u8; (c.size.0 * c.size.1 * 4) as usize];
+            gl.read_pixels(0, 0, c.size.0, c.size.1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px)));
+            px
+        };
+        let mut st = StreamTextures::new(gl)?;
+        let mut sums = [0.0f64; 3];
+        let mut count = 0;
+        let mut spent = Duration::ZERO;
+        for i in (0..pics.len().saturating_sub(2)).step_by(2) {
+            upload(gl, &mut st, &make(i + 1));
+            g.to_colour(gl, &mut st)?;
+            let real = read(st.colour[st.newest].as_ref().unwrap());
+            upload(gl, &mut st, &make(i));
+            g.to_colour(gl, &mut st)?;
+            let a = read(st.colour[st.newest].as_ref().unwrap());
+            upload(gl, &mut st, &make(i + 2));
+            g.to_colour(gl, &mut st)?;
+            let b = read(st.colour[st.newest].as_ref().unwrap());
+            gl.finish();
+            let t = Instant::now();
+            g.between(gl, &mut st, 0.5)?;
+            gl.finish();
+            spent += t.elapsed();
+            let ours = read(st.between.as_ref().unwrap());
+            let mix: Vec<u8> = a.iter().zip(&b).map(|(a, b)| ((*a as u16 + *b as u16 + 1) / 2) as u8).collect();
+            for (s, x) in sums.iter_mut().zip([&ours, &a, &mix]) {
+                *s += score(x, &real);
+            }
+            count += 1;
+            if i == 0 {
+                save("real", &real, w, h);
+                save("made", &ours, w, h);
+                save("mixed", &mix, w, h);
+            }
+        }
+        let c = count.max(1) as f64;
+        text += &format!("in-between pictures ({count}): made {:.2} dB, repeated {:.2} dB, mixed {:.2} dB, {:.2} ms each\n", sums[0] / c, sums[1] / c, sums[2] / c, spent.as_secs_f64() * 1000.0 / c);
+        // Upscaling: shrink the first picture to half, then bring it back.
+        upload(gl, &mut st, &make(0));
+        g.to_colour(gl, &mut st)?;
+        let full = read(st.colour[st.newest].as_ref().unwrap());
+        let half = Canvas::new(gl, (w as i32 / 2, h as i32 / 2), false)?;
+        g.draw(gl, g.p.copy, &[st.colour[st.newest].as_ref().unwrap().tex], &Target::Canvas(&half), &[("u_part", &[0.0, 0.0, 1.0, 1.0])]);
+        let (plain, sharp) = (Canvas::new(gl, (w as i32, h as i32), false)?, Canvas::new(gl, (w as i32, h as i32), false)?);
+        g.draw(gl, g.p.copy, &[half.tex], &Target::Canvas(&plain), &[("u_part", &[0.0, 0.0, 1.0, 1.0])]);
+        let mut small = StreamTextures::new(gl)?;
+        small.size = (w / 2, h / 2);
+        gl.finish();
+        let t = Instant::now();
+        g.upscale(gl, &mut small, half.tex, [0.0, 0.0, 1.0, 1.0], (w as i32, h as i32), &Target::Canvas(&sharp))?;
+        gl.finish();
+        let took = t.elapsed();
+        let (plain, sharp) = (read(&plain), read(&sharp));
+        text += &format!("upscaled 2x: ours {:.2} dB, plain {:.2} dB, {:.2} ms\n", score(&sharp, &full), score(&plain, &full), took.as_secs_f64() * 1000.0);
+        save("full", &full, w, h);
+        save("plain", &plain, w, h);
+        save("sharp", &sharp, w, h);
+        text += &format!("gl error {:#x}", gl.get_error());
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uneven_arrivals_are_evened_out() {
+        let t0 = Instant::now();
+        let ms = |m: f32| Duration::from_secs_f32(m / 1000.0);
+        let mut p = None;
+        // 30 pictures a second, each up to 6 ms late.
+        let mut last = t0;
+        for i in 0..200u32 {
+            let late = [0.0, 6.0, 2.0, 5.0, 1.0][i as usize % 5];
+            Pace::arrived(&mut p, t0 + ms(1000.0 / 30.0) * i + ms(late));
+            let due = p.as_ref().unwrap().due;
+            if i > 150 {
+                let step = due.duration_since(last).as_secs_f32() * 1000.0;
+                assert!((step - 33.3).abs() < 1.6, "step {step}");
+            }
+            last = due;
+        }
+        assert!((p.as_ref().unwrap().period - 1.0 / 30.0).abs() < 0.0008);
+        // A still screen, then motion again: starts from the new picture, at the same pace.
+        let later = last + Duration::from_secs(3);
+        Pace::arrived(&mut p, later);
+        let q = p.as_ref().unwrap();
+        assert_eq!(q.due, later);
+        assert!((q.period - 1.0 / 30.0).abs() < 0.0008);
+        assert_eq!(q.at(later), 0.0);
+        assert!((q.at(later + ms(16.7)) - 0.5).abs() < 0.03);
+        assert_eq!(q.at(later + ms(60.0)), 1.0);
     }
 }

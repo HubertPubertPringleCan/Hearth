@@ -3,7 +3,7 @@
 #
 #   sh tools/make-appimage.sh        (run from the app folder)
 #
-# Needs: cargo, curl, mksquashfs (squashfs-tools). Inside a Flatpak sandbox the packaging
+# Needs: cargo, mksquashfs (squashfs-tools). Inside a Flatpak sandbox the packaging
 # steps run on the host system automatically.
 set -eu
 cd "$(dirname "$0")/.."
@@ -11,7 +11,7 @@ APP="$PWD"
 ARCH="$(uname -m)"
 OUT="$APP/dist/Hearth-$ARCH.AppImage"
 WORK="$APP/target/appimage"
-RUNTIME="$WORK/runtime-$ARCH"
+RUNTIME="$APP/tools/runtime-$ARCH"
 
 host() {
   if [ -e /.flatpak-info ] && command -v flatpak-spawn >/dev/null 2>&1; then
@@ -21,8 +21,10 @@ host() {
   fi
 }
 
+grep -q "^ssh-ed25519 " release-keys.pub || { echo "release-keys.pub has no key: this copy could never update itself."; exit 1; }
+
 echo "1/4 Building the optimized program…"
-cargo build --release
+cargo build --release --locked
 
 echo "2/4 Laying out the app folder…"
 DIR="$WORK/Hearth.AppDir"
@@ -52,14 +54,10 @@ exec "$HERE/usr/bin/hearth" "$@"
 EOF
 chmod 755 "$DIR/AppRun" "$DIR/usr/bin/hearth"
 
-echo "3/4 Getting the AppImage starter (once)…"
-if [ ! -s "$RUNTIME" ]; then
-  curl -fL --max-time 120 -o "$RUNTIME.part" \
-    "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$ARCH"
-  head -c 4 "$RUNTIME.part" | grep -q "ELF" || { echo "The download wasn't an AppImage starter."; exit 1; }
-  mv "$RUNTIME.part" "$RUNTIME"
-fi
-echo "   starter fingerprint: $(sha256sum "$RUNTIME" | cut -c1-64)"
+echo "3/4 Checking the AppImage starter…"
+# Kept in the project, so a release never contains something fetched unseen.
+# From github.com/AppImage/type2-runtime (MIT licence).
+echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $RUNTIME" | sha256sum -c --quiet
 
 echo "4/4 Packing…"
 mkdir -p "$APP/dist"

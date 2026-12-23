@@ -1,10 +1,12 @@
 //! A test person: a pretend member who joins a server so you can try things without anyone
 //! else. It follows you into your call and repeats what you say one second later (so you
-//! hear your own voice come back through the server), and it can share a moving test picture
-//! when someone types "stream" in a chat ("stop" ends it).
+//! hear your own voice come back through the server), and it can share its screen: a minute of
+//! real gameplay or a moving test picture, at any quality. That starts from the test stream window
+//! or when someone types "stream" in a chat ("stop" ends it).
 
 use crate::media::{self, Capabilities, EncoderKind, NalChunker, Quality};
 use crate::proto::*;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{BufReader, Read};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -22,20 +24,27 @@ pub struct TestPerson {
     socket: Arc<Mutex<Option<TcpStream>>>,
     pub status: Arc<Mutex<String>>,
     pub addr: String,
+    pub screen: Arc<Mutex<Screen>>,
 }
 
 impl TestPerson {
-    pub fn start(addr: &str, password: &str, ctx: egui::Context) -> Self {
+    pub fn start(addr: &str, password: &str, video: TestVideo, ctx: egui::Context) -> Self {
         let tp = TestPerson {
             stop: Arc::new(AtomicBool::new(false)),
             socket: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new("Joining…".into())),
             addr: addr.to_string(),
+            screen: Arc::new(Mutex::new(Screen { video, stream: None, outbox: None, me: 0 })),
         };
-        let (stop, socket, status) = (tp.stop.clone(), tp.socket.clone(), tp.status.clone());
+        let (stop, socket, status, screen) = (tp.stop.clone(), tp.socket.clone(), tp.status.clone(), tp.screen.clone());
         let (addr, password) = (addr.to_string(), password.to_string());
         std::thread::spawn(move || {
-            let result = run(&addr, &password, stop.clone(), socket, status.clone(), ctx.clone());
+            let result = run(&addr, &password, stop.clone(), socket, status.clone(), screen.clone(), ctx.clone());
+            {
+                let mut s = screen.lock().unwrap();
+                s.stream = None;
+                s.outbox = None;
+            }
             if let Err(e) = result {
                 *status.lock().unwrap() = format!("Couldn't join: {e}");
             } else if !stop.load(Ordering::Relaxed) {
@@ -76,24 +85,113 @@ impl Drop for TestStream {
     }
 }
 
-/// The test stream's size, rate and bitrate: HEARTH_TEST_STREAM="WIDTHxHEIGHT@FPS:KBPS"
-/// (default 1280x720@30:3000), for trying high-rate streams like 1920x1080@240:35000.
-fn test_stream_settings() -> (u32, u32, u32, u32) {
-    let spec = std::env::var("HEARTH_TEST_STREAM").unwrap_or_default();
-    let parse = || -> Option<(u32, u32, u32, u32)> {
-        let (size, rest) = spec.split_once('@')?;
-        let (w, h) = size.split_once('x')?;
-        let (fps, kbps) = rest.split_once(':')?;
-        Some((w.parse().ok()?, h.parse().ok()?, fps.parse().ok()?, kbps.parse().ok()?))
-    };
-    parse().unwrap_or((1280, 720, 30, 3000))
+/// What the test person shares: the gameplay clip or the test picture, and how good it looks.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct TestVideo {
+    pub gameplay: bool,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
 }
 
-fn start_stream(outbox: Arc<Outbox>, caps: &Capabilities) -> Result<TestStream, String> {
-    let (w, h, fps, kbps) = test_stream_settings();
+impl Default for TestVideo {
+    fn default() -> Self {
+        TestVideo { gameplay: true, height: 1080, fps: 60, kbps: suggested_kbps(1080, 60) }
+    }
+}
+
+/// A bitrate that suits a size and picture rate (the same as the presets for real sharing).
+pub fn suggested_kbps(height: u32, fps: u32) -> u32 {
+    let at_60 = match height {
+        0..=480 => 2500.0,
+        481..=720 => 4500.0,
+        721..=1080 => 8000.0,
+        1081..=1440 => 14000.0,
+        _ => 45000.0,
+    };
+    // Twice the pictures don't need twice the data: each differs less from the last.
+    let k = at_60 * (fps.max(1) as f32 / 60.0).powf(0.85);
+    ((k / 500.0).round() as u32 * 500).clamp(media::BITRATE_MIN, media::BITRATE_MAX)
+}
+
+impl TestVideo {
+    /// From HEARTH_TEST_STREAM="WIDTHxHEIGHT@FPS:KBPS", for trying high-rate streams like
+    /// 1920x1080@240:35000 ("game:" in front: the gameplay clip). Anything else: 1280x720@30:3000.
+    pub fn from_env() -> Self {
+        let spec = std::env::var("HEARTH_TEST_STREAM").unwrap_or_default();
+        let (gameplay, size) = spec.strip_prefix("game:").map_or((false, spec.as_str()), |s| (true, s));
+        let parse = || -> Option<TestVideo> {
+            let (size, rest) = size.split_once('@')?;
+            let (fps, kbps) = rest.split_once(':')?;
+            Some(TestVideo { gameplay, height: size.split_once('x')?.1.parse().ok()?, fps: fps.parse().ok()?, kbps: kbps.parse().ok()? })
+        };
+        parse().unwrap_or(TestVideo { gameplay, height: 720, fps: 30, kbps: 3000 })
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        ((self.height * 16 / 9).next_multiple_of(2), self.height)
+    }
+}
+
+/// The test person's shared screen. The window and the chat both start, change and stop it.
+pub struct Screen {
+    pub video: TestVideo,
+    stream: Option<TestStream>,
+    /// The connection, once it has joined.
+    outbox: Option<Arc<Outbox>>,
+    /// Its number on the server, for watching it.
+    pub me: u32,
+}
+
+impl Screen {
+    pub fn is_live(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    pub fn joined(&self) -> bool {
+        self.outbox.is_some()
+    }
+
+    /// Go live with the current choices. Already live: change over without viewers dropping out.
+    pub fn start(&mut self) -> Result<(), String> {
+        let outbox = self.outbox.clone().ok_or("The test person hasn't joined yet.")?;
+        let caps = media::capabilities().ok_or("Still checking this computer's video hardware. Try again in a moment.")?;
+        self.stream = None;
+        match start_stream(outbox, &caps, &self.video) {
+            Ok(s) => self.stream = Some(s),
+            Err(e) => {
+                self.stop();
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn stop(&mut self) {
+        self.stream = None;
+        if let Some(o) = &self.outbox {
+            o.send(&C2S::StopStream);
+        }
+    }
+}
+
+fn start_stream(outbox: Arc<Outbox>, caps: &Capabilities, video: &TestVideo) -> Result<TestStream, String> {
+    let (w, h) = video.size();
+    let (fps, kbps) = (video.fps, video.kbps);
     let q = Quality { height: h, fps, kbps, encoder: std::env::var("HEARTH_TEST_ENCODER").unwrap_or_else(|_| "auto".into()) };
-    let kind = media::pick_encoder(&q, caps).ok_or("no video encoder")?;
-    let mut child = media::spawn_test_pattern(&kind, &q, (w, h)).map_err(|e| e.to_string())?;
+    let shrinking = video.gameplay && h < crate::clip::HEIGHT;
+    let kind = media::pick_encoder(&q, caps, shrinking).ok_or("no video encoder")?;
+    let mut child = if video.gameplay {
+        let mut clip = crate::clip::Clip::open(&crate::clip::path())?;
+        let mut child = media::spawn_test_clip(&kind, &q, (w, h)).map_err(|e| e.to_string())?;
+        let input = child.stdin.take().ok_or("no input")?;
+        // Ends when the program does.
+        std::thread::spawn(move || clip.play(input, u64::MAX));
+        child
+    } else {
+        media::spawn_test_pattern(&kind, &q, (w, h)).map_err(|e| e.to_string())?
+    };
     let mut out = child.stdout.take().ok_or("no output")?;
     outbox.send(&C2S::StartStream {
         info: StreamInfo { width: w, height: h, fps, kbps, encoder: kind_id(&kind).into(), audio: false },
@@ -124,6 +222,7 @@ fn run(
     stop: Arc<AtomicBool>,
     socket: Arc<Mutex<Option<TcpStream>>>,
     status: Arc<Mutex<String>>,
+    screen: Arc<Mutex<Screen>>,
     ctx: egui::Context,
 ) -> Result<(), String> {
     let stream = crate::mesh::dial(addr, Duration::from_secs(6))?;
@@ -136,11 +235,13 @@ fn run(
         std::thread::spawn(move || ob.run_writer(&w));
     }
     outbox.send(&C2S::Hello {
-        profile: Profile { name: BOT_NAME.into(), avatar: None, status: "Repeats what you say".into(), color: Some([0x4d, 0xb6, 0xb0]) },
+        profile: Profile { name: BOT_NAME.into(), avatar: None, status: "Repeats what you say".into(), color: Some([0x4d, 0xb6, 0xb0]), ..Default::default() },
         password: password.to_string(),
         version: PROTOCOL_VERSION,
         account: String::new(),
         device: "test person".into(),
+        contact: None,
+        local_key: String::new(),
     });
 
     // Repeat voice one second later.
@@ -165,12 +266,9 @@ fn run(
         });
     }
 
-    let caps = loop {
-        if let Some(c) = media::capabilities() {
-            break c;
-        }
+    while media::capabilities().is_none() {
         std::thread::sleep(Duration::from_millis(100));
-    };
+    }
     let mut reader = BufReader::new(stream);
     let mut me = 0u32;
     let mut my_call: Option<u32> = None;
@@ -180,7 +278,6 @@ fn run(
     }
     let (mut heard_frames, mut heard_peak) = (0u64, -100.0f32);
     let mut voice: Vec<u32> = Vec::new();
-    let mut test_stream: Option<TestStream> = None;
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -221,6 +318,11 @@ fn run(
                     S2C::Rejected { reason } => return Err(reason),
                     S2C::Welcome { you, channels, members, .. } => {
                         me = you;
+                        {
+                            let mut s = screen.lock().unwrap();
+                            s.outbox = Some(outbox.clone());
+                            s.me = you;
+                        }
                         voice = channels.iter().filter(|c| c.kind == ChannelKind::Voice).map(|c| c.id).collect();
                         // Join whichever call someone is in, else the first voice channel.
                         let target = members.iter().find_map(|m| m.call).or(voice.first().copied());
@@ -230,18 +332,17 @@ fn run(
                             outbox.send(&C2S::Send {
                                 channel: ch,
                                 text: "Hi! I'm a test person. Talk in this call and I'll repeat you one second later, so you can hear your microphone come back through the server. Type \"stream\" here to see a test stream, \"stop\" to end it.".into(),
+                                emojis: Vec::new(),
+                                sticker: None,
                             });
                         }
                         *status.lock().unwrap() = "In the call, repeating what it hears".into();
                         // Automated checks: with HEARTH_TEST_STREAM set, stream right away.
-                        if std::env::var_os("HEARTH_TEST_STREAM").is_some() && test_stream.is_none() {
-                            match start_stream(outbox.clone(), &caps) {
-                                Ok(s) => {
-                                    test_stream = Some(s);
-                                    *status.lock().unwrap() = "In the call, streaming a test picture".into();
-                                }
-                                Err(e) => *status.lock().unwrap() = format!("couldn't start the test stream: {e}"),
-                            }
+                        if std::env::var_os("HEARTH_TEST_STREAM").is_some() {
+                            *status.lock().unwrap() = match screen.lock().unwrap().start() {
+                                Ok(()) => "In the call, streaming a test picture".into(),
+                                Err(e) => format!("couldn't start the test stream: {e}"),
+                            };
                         }
                         ctx.request_repaint();
                     }
@@ -258,23 +359,25 @@ fn run(
                     }
                     S2C::Message { msg } if msg.author != me => {
                         let t = msg.text.to_lowercase();
-                        if t.contains("stop") && test_stream.is_some() {
-                            test_stream = None;
-                            outbox.send(&C2S::StopStream);
-                            outbox.send(&C2S::Send { channel: msg.channel, text: "Stopped my test stream.".into() });
-                        } else if t.contains("stream") && test_stream.is_none() {
-                            match start_stream(outbox.clone(), &caps) {
-                                Ok(s) => {
-                                    test_stream = Some(s);
-                                    outbox.send(&C2S::Send {
-                                        channel: msg.channel,
-                                        text: "I'm sharing a test picture now: click my screen icon to watch.".into(),
-                                    });
-                                }
-                                Err(e) => outbox.send(&C2S::Send { channel: msg.channel, text: format!("I couldn't start a test stream: {e}") }),
-                            }
+                        let mut screen = screen.lock().unwrap();
+                        if t.contains("stop") && screen.is_live() {
+                            screen.stop();
+                            outbox.send(&C2S::Send { channel: msg.channel, text: "Stopped my test stream.".into(), emojis: Vec::new(), sticker: None });
+                        } else if t.contains("stream") && !screen.is_live() {
+                            // Anyone may type this, so it never starts the big download: without
+                            // the gameplay video it's the test picture.
+                            let wanted = screen.video.gameplay;
+                            let have = crate::clip::path().is_file();
+                            screen.video.gameplay = wanted && have;
+                            let text = match screen.start() {
+                                Ok(()) if have || !wanted => "I'm sharing my screen now: click my screen icon to watch.".to_string(),
+                                Ok(()) => "I'm sharing a test picture now: click my screen icon to watch. For real gameplay, press Test stream at the top.".into(),
+                                Err(e) => format!("I couldn't start a test stream: {e}"),
+                            };
+                            outbox.send(&C2S::Send { channel: msg.channel, text, emojis: Vec::new(), sticker: None });
+                            ctx.request_repaint();
                         } else if t.contains("hello") || t.contains("hi ") || t == "hi" {
-                            outbox.send(&C2S::Send { channel: msg.channel, text: format!("Hello {}! I can see your messages.", msg.author_name) });
+                            outbox.send(&C2S::Send { channel: msg.channel, text: format!("Hello {}! I can see your messages.", msg.author_name), emojis: Vec::new(), sticker: None });
                         }
                     }
                     _ => {}
@@ -283,7 +386,7 @@ fn run(
             _ => {}
         }
     }
-    drop(test_stream);
+    screen.lock().unwrap().stream = None;
     outbox.close();
     let _ = voice;
     Ok(())

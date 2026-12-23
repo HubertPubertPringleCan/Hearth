@@ -1,13 +1,16 @@
 //! The soundboard: your own sounds (added in Settings → Soundboard), played into a call from the
-//! 🎵 button next to mute. Sounds are copied into Hearth's settings folder, decoded once to the
+//! 🎵 button next to mute. They come from files or from a video link, and any part of them can be
+//! picked in the crop editor (crop.rs). Sounds are copied into Hearth's settings folder, decoded once to the
 //! call's format and mixed into what your microphone sends, so everyone in the call hears them.
 
 use super::*;
 use crate::settings::SoundClip;
 use std::sync::Mutex;
 
-/// Biggest sound file accepted.
-const SOUND_MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// Biggest sound file accepted (hours of music, but not a film by accident).
+const SOUND_MAX_BYTES: u64 = 500 * 1024 * 1024;
+/// Files up to this many seconds go straight on the soundboard; longer ones open the crop editor.
+const STRAIGHT_ON: f64 = 30.0;
 
 pub(super) enum SoundLoad {
     Loading,
@@ -17,6 +20,24 @@ pub(super) enum SoundLoad {
 
 pub(super) fn sounds_dir() -> PathBuf {
     crate::settings::config_dir().join("sounds")
+}
+
+/// Milliseconds since 1970, for file names.
+pub(super) fn stamp() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// A sound being opened: a new one on its way to the soundboard, or one about to be cropped.
+pub(super) struct Opening {
+    clip: SoundClip,
+    /// Its name for messages.
+    shown: String,
+    new: bool,
+    /// Always open the crop editor, however short it is.
+    edit: bool,
+    /// Where a link said to start, in seconds.
+    hint: f64,
+    sound: Arc<Mutex<Option<Result<Arc<media::Unpacked>, String>>>>,
 }
 
 fn clip_path(c: &SoundClip) -> PathBuf {
@@ -30,9 +51,9 @@ impl HearthApp {
             return s.clone();
         }
         let cell = Arc::new(Mutex::new(SoundLoad::Loading));
-        let (c2, path, ctx2) = (cell.clone(), clip_path(clip), ctx.clone());
+        let (c2, path, limit, ctx2) = (cell.clone(), clip_path(clip), clip.limit(), ctx.clone());
         std::thread::spawn(move || {
-            let r = media::decode_sound(&path);
+            let r = media::decode_sound(&path, limit);
             *c2.lock().unwrap() = match r {
                 Ok(pcm) => SoundLoad::Ready(Arc::new(pcm)),
                 Err(e) => SoundLoad::Failed(e),
@@ -50,7 +71,7 @@ impl HearthApp {
             if !self.sounds.contains_key(&clip.file) {
                 let cell = Arc::new(Mutex::new(SoundLoad::Loading));
                 self.sounds.insert(clip.file.clone(), cell.clone());
-                todo.push((cell, clip_path(clip)));
+                todo.push((cell, clip_path(clip), clip.limit()));
             }
         }
         if todo.is_empty() {
@@ -58,8 +79,8 @@ impl HearthApp {
         }
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            for (cell, path) in todo {
-                *cell.lock().unwrap() = match media::decode_sound(&path) {
+            for (cell, path, limit) in todo {
+                *cell.lock().unwrap() = match media::decode_sound(&path, limit) {
                     Ok(pcm) => SoundLoad::Ready(Arc::new(pcm)),
                     Err(e) => SoundLoad::Failed(e),
                 };
@@ -75,12 +96,13 @@ impl HearthApp {
             self.toast(format!("Couldn't make the sounds folder: {e}"));
             return;
         }
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        let stamp = stamp();
+        let mut opening = Vec::new();
         for (i, f) in files.into_iter().enumerate() {
             let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
             let shown = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if size > SOUND_MAX_BYTES {
-                self.toast(format!("\"{shown}\" is too big for the soundboard (up to 20 MB)."));
+                self.toast(format!("\"{shown}\" is too big for the soundboard (up to 500 MB)."));
                 continue;
             }
             // A plain file name: sound pipelines can't take spaces or quotes.
@@ -98,33 +120,67 @@ impl HearthApp {
                 continue;
             }
             let name: String = f.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_else(|| "Sound".into()).chars().take(32).collect();
-            let clip = SoundClip { name: name.trim().to_string(), file };
-            self.sound(ctx, &clip);
-            self.new_sounds.push((clip.file.clone(), shown));
-            self.settings.sounds.push(clip);
+            let clip = SoundClip { name: name.trim().to_string(), file, source: None, start: 0.0, end: None };
+            opening.push(Opening { clip, shown, new: true, edit: false, hint: 0.0, sound: Arc::new(Mutex::new(None)) });
         }
-        self.settings.save();
+        self.open_sounds(ctx, opening);
+    }
+
+    /// Unpack sounds in the background, one at a time; `soundboard_upkeep` takes them from there.
+    fn open_sounds(&mut self, ctx: &egui::Context, list: Vec<Opening>) {
+        let todo: Vec<_> = list
+            .iter()
+            .map(|o| (o.sound.clone(), sounds_dir().join(o.clip.source.as_ref().unwrap_or(&o.clip.file))))
+            .collect();
+        self.opening.extend(list);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            for (cell, path) in todo {
+                let r = media::unpack_sound(&path).map(Arc::new);
+                *cell.lock().unwrap() = Some(r);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Open a sound that's on the soundboard in the crop editor.
+    fn edit_sound(&mut self, ctx: &egui::Context, clip: &SoundClip) {
+        if self.opening.iter().any(|o| o.clip.file == clip.file) {
+            return;
+        }
+        let o = Opening { clip: clip.clone(), shown: clip.name.clone(), new: false, edit: true, hint: 0.0, sound: Arc::new(Mutex::new(None)) };
+        self.open_sounds(ctx, vec![o]);
+    }
+
+    /// Fetch the sound of the video at the pasted link.
+    pub(super) fn grab_sound(&mut self, ctx: &egui::Context) {
+        if self.grab.is_some() || self.sound_link.trim().is_empty() {
+            return;
+        }
+        self.grab_error = None;
+        if let Err(e) = std::fs::create_dir_all(sounds_dir()) {
+            self.grab_error = Some(format!("Couldn't make the sounds folder: {e}"));
+            return;
+        }
+        let c2 = ctx.clone();
+        self.grab = Some(crate::grab::Grab::start(&self.sound_link, sounds_dir().join(format!("sound-{}-link", stamp())), move || c2.request_repaint()));
     }
 
     fn remove_sound(&mut self, index: usize) {
         if index < self.settings.sounds.len() {
             let c = self.settings.sounds.remove(index);
             let _ = std::fs::remove_file(clip_path(&c));
+            if let Some(original) = &c.source {
+                let _ = std::fs::remove_file(sounds_dir().join(original));
+            }
             self.sounds.remove(&c.file);
             self.settings.save();
         }
     }
 
-    fn stop_preview(&mut self) {
-        if let Some((mut c, _)) = self.sound_preview.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-    }
-
     /// Play a sound into the call you're in.
     pub(super) fn play_board_sound(&mut self, ctx: &egui::Context, clip: &SoundClip) {
-        let Some(client) = self.client.clone() else { return };
+        let Some(client) = self.call_client() else { return };
         let cell = self.sound(ctx, clip);
         let state = cell.lock().unwrap();
         match &*state {
@@ -153,8 +209,8 @@ impl HearthApp {
     pub(super) fn tab_soundboard(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         section_label(ui, "SOUNDBOARD");
         ui.label(
-            RichText::new("Sounds you can play into a call with the 🎵 button next to mute. Everyone in the call hears them. MP3, WAV, OGG, Opus, FLAC and M4A work, up to 30 seconds each.")
-                .color(C_MUTED)
+            RichText::new("Sounds you can play into a call with the 🎵 button next to mute. Everyone in the call hears them. Add files (MP3, WAV, OGG, Opus, FLAC, M4A) or paste a video link, then crop out the part you want.")
+                .color(c_muted())
                 .size(12.5),
         );
         ui.add_space(8.0);
@@ -173,6 +229,13 @@ impl HearthApp {
                 ui.spinner();
             }
         });
+        self.link_row(ui, ctx);
+        if self.crop.is_none() && !self.opening.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(format!("Opening \"{}\"…", self.opening[0].shown)).color(c_accent()));
+            });
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label("Volume");
@@ -186,15 +249,18 @@ impl HearthApp {
         });
         ui.add_space(8.0);
         if self.settings.sounds.is_empty() {
-            ui.label(RichText::new("No sounds yet.").color(C_MUTED));
+            ui.label(RichText::new("No sounds yet.").color(c_muted()));
             return;
         }
-        let preview_done = self.sound_preview.as_mut().map_or(false, |(c, _)| matches!(c.try_wait(), Ok(Some(_))));
-        if preview_done {
+        if self.sound_preview.as_ref().is_some_and(|(p, _)| p.finished()) {
             self.sound_preview = None;
         }
         let playing = self.sound_preview.as_ref().map(|(_, f)| f.clone());
+        if playing.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         let mut remove = None;
+        let mut edit = None;
         let mut preview = None;
         let mut renamed = false;
         let clips = self.settings.sounds.clone();
@@ -204,7 +270,7 @@ impl HearthApp {
                 ui.horizontal(|ui| {
                     let is_playing = playing.as_deref() == Some(clip.file.as_str());
                     if ui.button(if is_playing { "⏹" } else { "▶" }).on_hover_text("Listen (only you hear it)").clicked() {
-                        preview = Some((clip.file.clone(), is_playing));
+                        preview = Some((clip.file.clone(), is_playing, load.clone()));
                     }
                     let mut name = clip.name.clone();
                     if ui.add(egui::TextEdit::singleline(&mut name).desired_width(190.0).char_limit(32)).changed() {
@@ -216,7 +282,7 @@ impl HearthApp {
                             ui.spinner();
                         }
                         SoundLoad::Ready(pcm) => {
-                            ui.label(RichText::new(format!("{:.1} s", pcm.len() as f32 / 48_000.0)).color(C_MUTED).size(12.0));
+                            ui.label(RichText::new(length(pcm.len())).color(c_muted()).size(12.0));
                         }
                         SoundLoad::Failed(e) => {
                             ui.label(RichText::new("✖ can't play").color(C_LIVE).size(12.0)).on_hover_text(e);
@@ -226,6 +292,9 @@ impl HearthApp {
                         if ui.button("🗑").on_hover_text("Remove this sound").clicked() {
                             remove = Some(i);
                         }
+                        if ui.button("✂ Crop").on_hover_text("Choose which part plays").clicked() {
+                            edit = Some(clip.clone());
+                        }
                     });
                 });
             }
@@ -233,26 +302,60 @@ impl HearthApp {
         if renamed {
             self.settings.save();
         }
-        if let Some((file, stop)) = preview {
-            self.stop_preview();
-            if !stop {
-                match media::preview_sound(&sounds_dir().join(&file), self.settings.sound_volume) {
-                    Ok(c) => self.sound_preview = Some((c, file)),
+        if let Some((file, stop, load)) = preview {
+            self.sound_preview = None;
+            if let (false, SoundLoad::Ready(pcm)) = (stop, &*load.lock().unwrap()) {
+                match media::SoundPlayer::start(pcm.clone(), self.settings.sound_volume) {
+                    Ok(p) => self.sound_preview = Some((p, file)),
                     Err(e) => self.toast(format!("Couldn't play it: {e}")),
                 }
             }
         }
+        if let Some(clip) = edit {
+            self.sound_preview = None;
+            self.edit_sound(ctx, &clip);
+        }
         if let Some(i) = remove {
-            self.stop_preview();
+            self.sound_preview = None;
             self.remove_sound(i);
         }
     }
 
-    /// The 🎵 button in a call and its small menu of sounds (`labelled`: with the word too).
-    pub(super) fn soundboard_button(&mut self, ui: &mut Ui, ctx: &egui::Context, labelled: bool) {
-        let left = self.client.as_ref().and_then(|c| c.audio.lock().unwrap().as_ref().map(|a| a.sound_left())).unwrap_or(0.0);
+    /// Paste a video link, get its sound.
+    fn link_row(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.add_space(4.0);
+        if let Some(g) = self.grab.clone() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(g.status.lock().unwrap().clone()).color(c_accent()));
+                if ui.link("Cancel").clicked() {
+                    g.cancel();
+                }
+            });
+        } else {
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.sound_link).hint_text("Paste a YouTube or other video link").desired_width(270.0));
+                if r.changed() {
+                    self.grab_error = None;
+                }
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.add_enabled(!self.sound_link.trim().is_empty(), accent_button("Get sound")).clicked() || enter {
+                    self.grab_sound(ctx);
+                }
+            });
+        }
+        if let Some(e) = &self.grab_error {
+            ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
+        }
+        ui.label(RichText::new("Uses yt-dlp, a free open-source program Hearth fetches the first time. Only take sounds you're allowed to use.").color(c_muted()).size(11.5));
+    }
+
+    /// The 🎵 button in a call and its small menu of sounds (`labelled`: with the word too; `size`:
+    /// at least this big).
+    pub(super) fn soundboard_button(&mut self, ui: &mut Ui, ctx: &egui::Context, labelled: bool, size: egui::Vec2) {
+        let left = self.call_client().as_ref().and_then(|c| c.audio.lock().unwrap().as_ref().map(|a| a.sound_left())).unwrap_or(0.0);
         let button = if labelled { egui::Button::new("🎵 Soundboard") } else { egui::Button::new(RichText::new("🎵").size(16.0)) };
-        let resp = ui.add(button.selected(left > 0.0)).on_hover_text("Soundboard: play a sound into the call");
+        let resp = ui.add(button.min_size(size).selected(left > 0.0)).on_hover_text("Soundboard: play a sound into the call");
         if left > 0.0 {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
@@ -284,7 +387,7 @@ impl HearthApp {
                         });
                         ui.add_space(4.0);
                         if self.settings.sounds.is_empty() {
-                            ui.label(RichText::new("No sounds yet.").color(C_MUTED));
+                            ui.label(RichText::new("No sounds yet.").color(c_muted()));
                             if ui.add(accent_button("➕ Add sounds…")).clicked() {
                                 manage = true;
                             }
@@ -325,7 +428,7 @@ impl HearthApp {
             self.play_board_sound(ctx, &c);
         }
         if stop {
-            if let Some(c) = &self.client {
+            if let Some(c) = &self.call_client() {
                 if let Some(a) = c.audio.lock().unwrap().as_ref() {
                     a.stop_sound();
                 }
@@ -349,8 +452,10 @@ impl HearthApp {
             }
         }
         if !self.show_settings && self.sound_preview.is_some() {
-            self.stop_preview();
+            self.sound_preview = None;
         }
+        self.grab_upkeep(ctx);
+        self.opening_upkeep(ctx);
         if let Some(clip) = self.pending_sound.clone() {
             let state = self.sounds.get(&clip.file).map(|c| !matches!(&*c.lock().unwrap(), SoundLoad::Loading));
             if state != Some(false) {
@@ -362,28 +467,78 @@ impl HearthApp {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
         }
-        // A sound just added that can't be played is taken out again, with the reason.
-        let mut checked = Vec::new();
-        for (file, shown) in &self.new_sounds {
-            let state = self.sounds.get(file).map(|c| match &*c.lock().unwrap() {
-                SoundLoad::Loading => None,
-                SoundLoad::Ready(_) => Some(None),
-                SoundLoad::Failed(e) => Some(Some(e.clone())),
-            });
-            match state {
-                Some(Some(Some(e))) => checked.push((file.clone(), Some(format!("\"{shown}\" can't go on the soundboard: {e}")))),
-                Some(Some(None)) | None => checked.push((file.clone(), None)),
-                Some(None) => {}
-            }
-        }
-        for (file, err) in checked {
-            self.new_sounds.retain(|(f, _)| *f != file);
-            if let Some(e) = err {
-                if let Some(i) = self.settings.sounds.iter().position(|c| c.file == file) {
-                    self.remove_sound(i);
+    }
+
+    /// A link's sound arrived (or didn't).
+    fn grab_upkeep(&mut self, ctx: &egui::Context) {
+        let Some(r) = self.grab.as_ref().and_then(|g| g.result.lock().unwrap().take()) else { return };
+        self.grab = None;
+        match r {
+            Ok(g) => {
+                self.sound_link.clear();
+                let file = g.file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let mut name: String = g.title.chars().take(32).collect::<String>().trim().to_string();
+                if name.is_empty() {
+                    name = "Sound".into();
                 }
-                self.toast(e);
+                let clip = SoundClip { name: name.clone(), file, source: None, start: 0.0, end: None };
+                self.open_sounds(ctx, vec![Opening { clip, shown: name, new: true, edit: true, hint: g.start, sound: Arc::new(Mutex::new(None)) }]);
+            }
+            Err(e) if e == crate::grab::CANCELLED => {}
+            Err(e) => {
+                if !self.show_settings {
+                    self.toast(e.clone());
+                }
+                self.grab_error = Some(e);
             }
         }
+    }
+
+    /// Sounds that finished opening: short new ones go straight on the soundboard, the others
+    /// to the crop editor, one after the other.
+    fn opening_upkeep(&mut self, ctx: &egui::Context) {
+        let mut i = 0;
+        while i < self.opening.len() {
+            let o = &self.opening[i];
+            let ready = match &*o.sound.lock().unwrap() {
+                None => None,
+                Some(Err(e)) => Some(Err(e.clone())),
+                Some(Ok(s)) => Some(Ok(s.clone())),
+            };
+            match ready {
+                None => i += 1,
+                Some(Err(e)) => {
+                    let o = self.opening.remove(i);
+                    if o.new {
+                        let _ = std::fs::remove_file(clip_path(&o.clip));
+                    }
+                    self.toast(format!("\"{}\" can't {}: {e}", o.shown, if o.new { "go on the soundboard" } else { "be opened" }));
+                }
+                Some(Ok(s)) if o.edit || s.seconds() > STRAIGHT_ON => {
+                    if self.crop.is_some() {
+                        i += 1;
+                        continue;
+                    }
+                    let o = self.opening.remove(i);
+                    self.crop = Some(crop::Crop::new(o.clip, o.new, s, o.hint));
+                }
+                Some(Ok(_)) => {
+                    let o = self.opening.remove(i);
+                    self.sound(ctx, &o.clip);
+                    self.settings.sounds.push(o.clip);
+                    self.settings.save();
+                }
+            }
+        }
+    }
+}
+
+/// "3.2 s", or "4:05" for long ones.
+fn length(samples: usize) -> String {
+    let s = samples as f64 / media::SOUND_RATE as f64;
+    if s < 60.0 {
+        format!("{s:.1} s")
+    } else {
+        format!("{}:{:02}", s as u64 / 60, s as u64 % 60)
     }
 }

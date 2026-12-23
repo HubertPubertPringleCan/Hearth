@@ -57,6 +57,172 @@ pub struct Profile {
     /// Name colour.
     #[serde(default)]
     pub color: Option<[u8; 3]>,
+    /// A longer description, shown on the profile page.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// How the profile page looks.
+    #[serde(default, skip_serializing_if = "Look::is_plain")]
+    pub look: Look,
+}
+
+/// Longest name, status and description, in characters.
+pub const MAX_NAME: usize = 32;
+pub const MAX_STATUS: usize = 80;
+pub const MAX_ABOUT: usize = 1000;
+
+impl Profile {
+    /// What a server or another person accepts: sizes within limits, no control characters.
+    pub fn clean(&mut self) {
+        self.name = self.name.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
+        self.status = self.status.chars().filter(|c| !c.is_control()).take(MAX_STATUS).collect();
+        self.about = self.about.chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_ABOUT).collect();
+        if self.avatar.as_ref().is_some_and(|a| a.len() > MAX_AVATAR) {
+            self.avatar = None;
+        }
+        self.look.clean();
+    }
+}
+
+/// Largest avatar picture accepted (base64 text).
+pub const MAX_AVATAR: usize = 96 * 1024;
+
+/// How a profile page or a whole server looks. Everything is optional: nothing set is Hearth's
+/// own look.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Look {
+    /// The colour the page is made of; the other surfaces and the text follow from it.
+    pub base: Option<[u8; 3]>,
+    /// Buttons, links and selections.
+    pub accent: Option<[u8; 3]>,
+    /// Background running from one colour to another (top left to bottom right).
+    pub gradient: Option<[[u8; 3]; 2]>,
+    /// Background picture (see `pictures`), used instead of the gradient.
+    pub picture: Option<String>,
+    /// How much of the page colour lies over the background, in percent.
+    pub dim: u8,
+    /// What moves over the background ("snow", "embers"…). Names an older Hearth doesn't know
+    /// are simply not drawn.
+    pub effect: String,
+    pub effect_color: Option<[u8; 3]>,
+    /// How much of it, in percent.
+    pub amount: u8,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look { base: None, accent: None, gradient: None, picture: None, dim: 45, effect: String::new(), effect_color: None, amount: 50 }
+    }
+}
+
+impl Look {
+    pub fn is_plain(&self) -> bool {
+        *self == Look::default()
+    }
+
+    /// Whether something is drawn behind the page.
+    pub fn has_background(&self) -> bool {
+        self.gradient.is_some() || self.picture.is_some()
+    }
+
+    pub fn clean(&mut self) {
+        self.dim = self.dim.min(100);
+        self.amount = self.amount.min(100);
+        if self.effect.len() > 24 {
+            self.effect.clear();
+        }
+        if self.picture.as_ref().is_some_and(|p| !crate::pictures::valid_id(p)) {
+            self.picture = None;
+        }
+    }
+}
+
+/// A custom emoji or sticker in a message: what it's called and which picture it is.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EmojiRef {
+    pub name: String,
+    pub id: String,
+}
+
+/// A custom emoji or sticker in a collection (your own, or a server's).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CustomEmoji {
+    pub name: String,
+    pub id: String,
+    #[serde(default)]
+    pub sticker: bool,
+    /// Who added it to the server (short public account, and name).
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub by_name: String,
+}
+
+impl CustomEmoji {
+    pub fn to_ref(&self) -> EmojiRef {
+        EmojiRef { name: self.name.clone(), id: self.id.clone() }
+    }
+}
+
+/// Emoji names are typed between colons: letters, digits and underscores, 2 to 32 of them.
+pub fn clean_emoji_name(name: &str) -> String {
+    let n: String = name
+        .trim()
+        .trim_matches(':')
+        .to_lowercase()
+        .chars()
+        .map(|c| if c == ' ' || c == '-' { '_' } else { c })
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(32)
+        .collect();
+    if n.chars().count() < 2 {
+        String::new()
+    } else {
+        n
+    }
+}
+
+/// Every `:name:` in a text, as (start, end, name) in bytes, colons included in the range.
+pub fn emoji_names(text: &str) -> Vec<(usize, usize, &str)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b':' {
+            let mut j = i + 1;
+            while j < b.len() && (b[j].is_ascii_lowercase() || b[j].is_ascii_digit() || b[j] == b'_') {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b':' && (2..=32).contains(&(j - i - 1)) {
+                out.push((i, j + 1, &text[i + 1..j]));
+                i = j + 1;
+                continue;
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Where someone's Hearth can be reached directly for private messages, and the key that proves
+/// it's them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Contact {
+    /// Public key (hex).
+    pub key: String,
+    /// Addresses on the private networks this Hearth is on.
+    #[serde(default)]
+    pub addrs: Vec<String>,
+}
+
+impl Contact {
+    pub fn clean(mut self) -> Option<Contact> {
+        self.addrs.retain(|a| a.len() <= 80);
+        self.addrs.truncate(8);
+        (self.key.len() == 64 && self.key.bytes().all(|b| b.is_ascii_hexdigit())).then_some(self)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -76,6 +242,9 @@ pub struct Member {
     pub is_host: bool,
     #[serde(default)]
     pub web: bool,
+    /// How to message them privately (missing for web browsers and older versions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<Contact>,
 }
 
 impl Member {
@@ -118,6 +287,12 @@ pub struct ChatMessage {
     pub time: u64,
     pub text: String,
     pub attachment: Option<Attachment>,
+    /// The custom emojis the text names, so they show everywhere and stay after being removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emojis: Vec<EmojiRef>,
+    /// A sticker instead of text (the text then only names it, for older versions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<EmojiRef>,
 }
 
 /// Settings of a server that its admins can change while it runs.
@@ -127,6 +302,73 @@ pub struct ServerSettings {
     pub max_upload_mb: u64,
     pub has_password: bool,
     pub port: u16,
+    #[serde(default)]
+    pub look: Look,
+    /// The server's picture in the server list.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// The server knows looks, pictures, custom emojis and private messages (0: it doesn't).
+    #[serde(default)]
+    pub features: u32,
+}
+
+/// 2: the server has a guest list (see `guests`).
+pub const FEATURES: u32 = 2;
+
+/// The guest list as an admin sees it. Others only see themselves.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Guests {
+    pub people: Vec<Guest>,
+    pub codes: Vec<OpenCode>,
+    /// New people wait for an admin's yes.
+    pub approve: bool,
+    /// The address typed in by an admin, and all the server knows of.
+    pub address: String,
+    pub addrs: Vec<String>,
+    /// Whether people can come in from the internet at all (the host's setting).
+    pub internet: bool,
+    /// What asking the router to open the port led to ("off" when it isn't asked).
+    pub router: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Guest {
+    pub account: String,
+    pub profile: Profile,
+    pub admin: bool,
+    /// Taken off the list (only shown while the number stays shut out).
+    pub removed: bool,
+    pub online: bool,
+    /// This is you.
+    pub me: bool,
+    pub devices: Vec<GuestDevice>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct GuestDevice {
+    pub key: String,
+    pub name: String,
+    pub added: u64,
+    pub last: u64,
+    pub waiting: bool,
+    pub online: bool,
+    /// The device this was asked from.
+    pub this: bool,
+}
+
+/// A code nobody has used yet.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct OpenCode {
+    pub id: String,
+    pub label: String,
+    pub until: u64,
+    pub admin: bool,
+    /// For one more device of this account.
+    pub account: Option<String>,
 }
 
 /// App -> host.
@@ -141,9 +383,29 @@ pub enum C2S {
         account: String,
         #[serde(default)]
         device: String,
+        #[serde(default)]
+        contact: Option<Contact>,
+        /// Proof of being on the host's own computer: what's in the server's `local.key`.
+        #[serde(default)]
+        local_key: String,
     },
-    Send { channel: u32, text: String },
-    UploadBegin { upload_id: u64, channel: u32, text: String, name: String, size: u64 },
+    Send {
+        channel: u32,
+        text: String,
+        #[serde(default)]
+        emojis: Vec<EmojiRef>,
+        #[serde(default)]
+        sticker: Option<EmojiRef>,
+    },
+    UploadBegin {
+        upload_id: u64,
+        channel: u32,
+        text: String,
+        name: String,
+        size: u64,
+        #[serde(default)]
+        emojis: Vec<EmojiRef>,
+    },
     FetchFile { file_id: u64, request_id: u64 },
     JoinCall { channel: u32 },
     LeaveCall,
@@ -153,12 +415,42 @@ pub enum C2S {
     Watch { user: u32 },
     Unwatch { user: u32 },
     UpdateProfile { profile: Profile },
+    UpdateContact { contact: Contact },
+    AddEmoji { emoji: CustomEmoji },
+    RemoveEmoji { id: String },
+    GetPicture { id: String },
+    /// A piece of a picture the host asked for (base64), from byte `at` of `size`.
+    PicturePart { id: String, at: u32, size: u32, data: String },
+    /// Pass something on to another member as it is (private messages, which the host can't read).
+    Relay { to: u32, data: String },
     // Admin only.
+    SetLook { look: Look, icon: Option<String> },
     CreateChannel { name: String, kind: ChannelKind },
     RenameChannel { id: u32, name: String },
     DeleteChannel { id: u32 },
     UpdateServer { name: String, max_upload_mb: u64, password: Option<String> },
+    /// Someone new may come in with the code this makes.
+    MakeCode { admin: bool, hours: u32, label: String },
+    /// One more device for an account: one's own (`account` None), or as an admin anybody's.
+    MakeDeviceCode { account: Option<String> },
+    /// A code without a pass, for people already on the list: it only tells where the server is now.
+    MakeAddressCode,
+    CancelCode { id: String },
+    /// Let in someone who waits (by device key), or turn them away.
+    Approve { key: String, yes: bool },
+    /// Take someone off the guest list. They're out at once.
+    RemovePerson { account: String },
+    SetAdmin { account: String, admin: bool },
+    SetDoor { approve: bool, address: String },
     Shutdown,
+    // Anyone, for their own account; admins for all.
+    /// Ask for the guest list, and to be told when it changes.
+    GetGuests,
+    RemoveDevice { key: String },
+    /// Make a code, asked by a program on the same computer (`key` is the server's `local.key`).
+    HostCode { key: String, admin: bool, hours: u32, label: String },
+    /// Stop the host, asked by the app on the same computer (`key` is the server's `local.key`).
+    StopHost { key: String },
     Ping { t: u64 },
 }
 
@@ -176,7 +468,14 @@ pub enum S2C {
         /// Lets a web browser fetch and send files over plain HTTP.
         #[serde(default)]
         token: String,
+        #[serde(default)]
+        emojis: Vec<CustomEmoji>,
     },
+    Emojis { emojis: Vec<CustomEmoji> },
+    /// The host doesn't have this picture yet: whoever has it, please send it.
+    NeedPicture { id: String },
+    PicturePart { id: String, at: u32, size: u32, data: String },
+    Relay { from: u32, data: String },
     Rejected { reason: String },
     MemberJoined { member: Member },
     MemberLeft { id: u32 },
@@ -191,6 +490,14 @@ pub enum S2C {
     /// How many web viewers watch your stream (they need still pictures).
     WebViewers { count: u32 },
     Pong { t: u64 },
+    Guests { guests: Guests },
+    /// A new code, for `label`. It's shown this once. (`until` 0: an address code.)
+    Code { code: String, until: u64, label: String },
+    CodeFailed { reason: String },
+    /// On the guest list, but an admin has to say yes first.
+    Waiting,
+    /// Every address this server can be reached at.
+    Addresses { addrs: Vec<String> },
     Notice { text: String },
 }
 
@@ -327,6 +634,13 @@ impl Outbox {
         self.cv.notify_all();
     }
 
+    /// Drop everything that hasn't been sent.
+    pub fn clear(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.lanes = Default::default();
+        g.bytes = Default::default();
+    }
+
     pub fn is_closed(&self) -> bool {
         self.inner.lock().unwrap().closed
     }
@@ -366,5 +680,41 @@ impl Outbox {
         }
         let _ = w.flush();
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_emoji_names_in_text() {
+        let names = |t: &str| emoji_names(t).into_iter().map(|e| e.2.to_string()).collect::<Vec<_>>();
+        assert_eq!(names("hi :party_cat: and :ok:!"), ["party_cat", "ok"]);
+        assert_eq!(names(":a: 10:30:45 http://x:8080/ ::: :Nope:"), ["30"]);
+        assert_eq!(names(":one::two:"), ["one", "two"]);
+        assert_eq!(names("é :ça: :fin"), Vec::<String>::new());
+        assert_eq!(clean_emoji_name(" :Party Cat!: "), "party_cat");
+        assert_eq!(clean_emoji_name("x"), "");
+    }
+
+    #[test]
+    fn messages_from_older_versions_still_work() {
+        let m: C2S = serde_json::from_str(r#"{"type":"Send","channel":1,"text":"hi"}"#).unwrap();
+        assert!(matches!(m, C2S::Send { sticker: None, .. }));
+        let h: C2S = serde_json::from_str(r#"{"type":"Hello","profile":{"name":"Sam"},"password":"","version":2}"#).unwrap();
+        assert!(matches!(h, C2S::Hello { contact: None, ref profile, .. } if profile.look.is_plain()));
+        // And the other way round: nothing new is sent when nothing new is used.
+        let p = serde_json::to_string(&Profile { name: "Sam".into(), ..Default::default() }).unwrap();
+        assert!(!p.contains("look") && !p.contains("about"));
+    }
+
+    #[test]
+    fn profiles_are_kept_within_limits() {
+        let mut p = Profile { name: "  🔥Sam🧭\u{7}  ".into(), about: "a\nb\u{1}".repeat(900), ..Default::default() };
+        p.look.picture = Some("../../etc/passwd".into());
+        p.look.dim = 250;
+        p.clean();
+        assert_eq!((p.name.as_str(), p.about.chars().count(), p.look.picture, p.look.dim), ("🔥Sam🧭", MAX_ABOUT, None, 100));
     }
 }

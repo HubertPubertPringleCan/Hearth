@@ -10,40 +10,69 @@ impl HearthApp {
         ui.vertical_centered(|ui| {
             ui.add_space(4.0);
             if logo(ui, 48.0).on_hover_text("Home: host or join a server").clicked() {
-                self.disconnect();
+                self.page = None;
+                self.go_elsewhere();
+            }
+            ui.add_space(6.0);
+            let on = matches!(self.page, Some(profile::Page::Messages)) || (self.page.is_none() && self.open_dm().is_some());
+            let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+            let fill = if on { c_accent() } else if resp.hovered() { c_hover() } else { c_card() };
+            ui.painter().rect_filled(rect, CornerRadius::same(if on || resp.hovered() { 14 } else { 24 }), fill);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "💬", FontId::proportional(20.0), if on { c_on_accent() } else { c_text() });
+            let unread = self.dm_unread();
+            if unread > 0 {
+                messages::badge(ui, rect.right_top() + vec2(-6.0, 8.0), unread);
+            }
+            if resp.on_hover_text("Private messages").clicked() {
+                self.open_messages();
             }
             ui.add_space(6.0);
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 2.0), Sense::hover());
-            ui.painter().rect_filled(r, CornerRadius::same(1), C_INPUT);
+            ui.painter().rect_filled(r, CornerRadius::same(1), c_input());
             ui.add_space(6.0);
             let current = self.client.as_ref().map(|c| c.addr.clone());
+            let call_addr = self.call_addr();
             let saved = self.settings.saved.clone();
             for s in saved {
-                let selected = current.as_deref() == Some(s.addr.as_str());
+                let selected = self.page.is_none() && current.as_deref() == Some(s.addr.as_str());
                 let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
                 let radius = if selected || resp.hovered() { 14 } else { 24 };
-                let fill = if selected { C_ACCENT } else if resp.hovered() { C_HOVER } else { C_CARD };
-                ui.painter().rect_filled(rect, CornerRadius::same(radius), fill);
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&s.label), FontId::proportional(16.0), C_TEXT);
+                let fill = if selected { c_accent() } else if resp.hovered() { c_hover() } else { c_card() };
+                let icon = match self.look_draft.as_ref().filter(|d| d.addr == s.addr) {
+                    Some(d) => d.icon.clone(),
+                    None => s.icon.clone(),
+                };
+                self.server_icon(ui, rect, radius as f32, icon.as_deref(), &s.label, fill);
+                let (unread, connected) = self.server_state(&s.addr);
+                if !selected && unread > 0 {
+                    messages::badge(ui, rect.right_top() + vec2(-6.0, 8.0), unread);
+                }
                 if selected {
                     let bar = Rect::from_min_size(rect.left_top() + vec2(-12.0, 8.0), vec2(4.0, 32.0));
                     ui.painter().rect_filled(bar, CornerRadius::same(2), Color32::WHITE);
                 }
-                let resp = resp.on_hover_text(format!("{}\n{}", s.label, s.addr));
+                let in_call = call_addr.as_deref() == Some(s.addr.as_str());
+                if in_call {
+                    let c = rect.right_bottom() - vec2(7.0, 7.0);
+                    ui.painter().circle_filled(c, 9.0, c_rail());
+                    ui.painter().circle_filled(c, 7.5, C_GO);
+                    ui.painter().text(c, Align2::CENTER_CENTER, "✆", FontId::proportional(10.0), Color32::WHITE);
+                }
+                let state = if in_call { "\nYou're in a call here" } else if connected && !selected { "\nConnected" } else { "" };
+                let resp = resp.on_hover_text(format!("{}\n{}{state}", s.label, s.addr));
                 if resp.clicked() && !selected {
                     self.connect(&ctx, s.addr.clone(), s.password.clone());
                 }
                 resp.context_menu(|ui| {
                     if ui.button("Forget this server").clicked() {
-                        self.settings.saved.retain(|x| x.addr != s.addr);
-                        self.settings.save();
+                        self.forget_server(&s.addr);
                         ui.close();
                     }
                 });
                 ui.add_space(6.0);
             }
             let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-            let fill = if resp.hovered() { C_GREEN } else { C_CARD };
+            let fill = if resp.hovered() { C_GREEN } else { c_card() };
             ui.painter().rect_filled(rect, CornerRadius::same(if resp.hovered() { 14 } else { 24 }), fill);
             ui.painter().text(
                 rect.center(),
@@ -53,9 +82,32 @@ impl HearthApp {
                 if resp.hovered() { Color32::WHITE } else { C_GREEN },
             );
             if resp.on_hover_text("Host or join another server").clicked() {
-                self.disconnect();
+                self.page = None;
+                self.go_elsewhere();
             }
         });
+        // You, at the very bottom.
+        if ui.available_height() > 60.0 {
+            ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                let p = self.settings.profile.clone();
+                let r = self.avatar(ui, &p, 42.0, 0.0);
+                if matches!(self.page, Some(profile::Page::Me)) {
+                    ui.painter().circle_stroke(r.rect.center(), 23.0, Stroke::new(2.0, c_accent()));
+                }
+                if r.on_hover_text(format!("{}\nYour profile", p.name)).clicked() {
+                    self.open_profile();
+                }
+            });
+        }
+    }
+
+    fn forget_server(&mut self, addr: &str) {
+        self.settings.saved.retain(|x| x.addr != addr);
+        self.settings.doors.remove(addr);
+        self.settings.save();
+        if let Some(c) = self.parked.remove(addr).and_then(|a| a.into_client()) {
+            c.disconnect();
+        }
     }
 
     pub(super) fn home(&mut self, ui: &mut Ui) {
@@ -63,13 +115,13 @@ impl HearthApp {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Hearth").size(40.0).strong().color(C_TEXT));
+                ui.label(RichText::new("Hearth").size(40.0).strong().color(c_text()));
                 self.version_row(ui);
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new("Your own place to talk, share files and stream your screen, hosted right on this computer.")
                         .size(15.0)
-                        .color(C_MUTED),
+                        .color(c_muted()),
                 );
             });
             ui.add_space(20.0);
@@ -94,7 +146,11 @@ impl HearthApp {
                     if !usable {
                         ui.multiply_opacity(0.45);
                     }
-                    ui.allocate_ui_with_layout(vec2(width, 10.0), Layout::top_down(Align::Min), |ui| self.hearth_network_card(ui, &ctx, width));
+                    ui.allocate_ui_with_layout(vec2(width, 10.0), Layout::top_down(Align::Min), |ui| {
+                        self.guide_card(ui, &ctx, width);
+                        ui.add_space(20.0);
+                        self.hearth_network_card(ui, &ctx, width);
+                    });
                 });
             });
             ui.add_space(20.0);
@@ -126,7 +182,7 @@ impl HearthApp {
                              this window. With the private network, nothing on your computer is open to the internet.",
                         )
                         .size(12.5)
-                        .color(C_MUTED),
+                        .color(c_muted()),
                     )
                     .wrap(),
                 );
@@ -161,7 +217,7 @@ impl HearthApp {
                         }));
                         ui.label(
                             RichText::new("Friends can't reach your servers and you can't join theirs until you're back online. Hearth checks again every few seconds.")
-                                .color(C_MUTED),
+                                .color(c_muted()),
                         );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -179,7 +235,7 @@ impl HearthApp {
                                     self.offline_dismissed = true;
                                 }
                             } else {
-                                ui.label(RichText::new("Using Hearth offline: only this computer and your home network will work.").size(12.0).color(C_MUTED));
+                                ui.label(RichText::new("Using Hearth offline: only this computer and your home network will work.").size(12.0).color(c_muted()));
                             }
                         });
                     });
@@ -205,7 +261,7 @@ impl HearthApp {
                     }
                 });
             });
-            ui.label(RichText::new("Each one runs quietly in the background and keeps going after you close this window.").color(C_MUTED));
+            ui.label(RichText::new("Each one runs quietly in the background and keeps going after you close this window.").color(c_muted()));
             ui.add_space(8.0);
             let hosted = self.settings.hosted.clone();
             for (i, cfg) in hosted.iter().enumerate() {
@@ -214,7 +270,7 @@ impl HearthApp {
                 ui.add_space(8.0);
             }
             if self.settings.hosted.is_empty() {
-                ui.label(RichText::new("No servers yet. Press \"+ Host another\" to make one.").color(C_MUTED));
+                ui.label(RichText::new("No servers yet. Press \"+ Host another\" to make one.").color(c_muted()));
             }
             self.leftover_hosts(ui);
             if let Some(e) = &self.host_error {
@@ -242,12 +298,12 @@ impl HearthApp {
         ui.add_space(6.0);
         Frame::new().fill(Color32::from_rgb(0x33, 0x2a, 0x1e)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Still running, but not in your list").strong().color(C_ACCENT));
-            ui.label(RichText::new("These keep their port busy. Stop them to free the port, or add them back.").size(11.5).color(C_MUTED));
+            ui.label(RichText::new("Still running, but not in your list").strong().color(c_accent()));
+            ui.label(RichText::new("These keep their port busy. Stop them to free the port, or add them back.").size(11.5).color(c_muted()));
             for h in leftovers {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&h.name).strong());
-                    ui.label(RichText::new(h.port.map(|p| format!("port {p}")).unwrap_or_else(|| "port unknown".into())).size(12.0).color(C_MUTED));
+                    ui.label(RichText::new(h.port.map(|p| format!("port {p}")).unwrap_or_else(|| "port unknown".into())).size(12.0).color(c_muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(egui::Button::new(RichText::new("Stop and free the port").color(C_LIVE))).clicked() {
                             let ok = match h.port {
@@ -357,13 +413,13 @@ impl HearthApp {
     fn host_row(&mut self, ui: &mut Ui, ctx: &egui::Context, i: usize, cfg: &ServerConfig, status: Option<ServerStatus>) {
         let tail = self.tailnet.lock().unwrap().clone().filter(|t| t.connected());
         let secure_url = self.serve_urls.lock().unwrap().get(&cfg.port).cloned();
-        Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().fill(c_main()).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&cfg.name).strong().size(16.0));
-                ui.label(RichText::new(format!("port {}", cfg.port)).color(C_MUTED).size(12.0));
+                ui.label(RichText::new(format!("port {}", cfg.port)).color(c_muted()).size(12.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (text, color) = if status.is_some() { ("Running", C_GREEN) } else { ("Stopped", C_MUTED) };
+                    let (text, color) = if status.is_some() { ("Running", C_GREEN) } else { ("Stopped", c_muted()) };
                     ui.label(RichText::new(text).color(color).strong());
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, color);
@@ -371,25 +427,26 @@ impl HearthApp {
             });
             let (lock, lock_color) = match cfg.access {
                 crate::server::Access::PrivateNetwork => ("🔒", C_GREEN),
-                crate::server::Access::HomeNetwork => ("🏠", C_ACCENT),
-                crate::server::Access::Internet => ("⚠", C_LIVE),
+                crate::server::Access::HomeNetwork => ("🏠", c_accent()),
+                crate::server::Access::Internet => ("🌐", c_accent()),
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new(lock).color(lock_color));
                 ui.label(RichText::new(format!("Who can join: {}", cfg.access.label())).size(12.5).color(lock_color));
             });
-            if cfg.access == crate::server::Access::PrivateNetwork && tail.is_none() {
+            let mesh_on = self.mesh.lock().unwrap().as_ref().is_some_and(|m| m.connected());
+            if cfg.access == crate::server::Access::PrivateNetwork && tail.is_none() && !mesh_on {
                 ui.label(
                     RichText::new("Connect the private network above so others can reach this server; until then only this computer can.")
                         .size(11.5)
-                        .color(C_ACCENT),
+                        .color(c_accent()),
                 );
             }
             if let Some(st) = &status {
                 let mut copied = Vec::new();
                 let copy_row = |ui: &mut Ui, label: &str, value: String, copied: &mut Vec<String>| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(label).color(C_MUTED).size(12.5));
+                        ui.label(RichText::new(label).color(c_muted()).size(12.5));
                         ui.label(RichText::new(&value).monospace().size(12.5));
                         if ui.small_button("Copy").clicked() {
                             ui.ctx().copy_text(value.clone());
@@ -407,27 +464,27 @@ impl HearthApp {
                         copy_row(ui, "Phones (secure):", u.clone(), &mut copied);
                     }
                 }
-                if cfg.access != crate::server::Access::PrivateNetwork {
+                if cfg.access == crate::server::Access::HomeNetwork {
                     let lan = format!("{}:{}", st.lan_ip, st.port);
                     copy_row(ui, "Home network:", lan.clone(), &mut copied);
                     copy_row(ui, "Phones at home:", format!("http://{lan}/"), &mut copied);
                 }
                 if cfg.access == crate::server::Access::Internet {
-                    match &st.public_ip {
-                        Some(ip) => copy_row(ui, "Internet:", format!("{ip}:{}", st.port), &mut copied),
-                        None => {
-                            let note = if st.upnp == "off" {
-                                format!("For the internet: forward port {} on your router, or turn on automatic forwarding.", st.port)
-                            } else {
-                                format!("Router forwarding: {}", st.upnp)
-                            };
-                            ui.label(RichText::new(note).color(C_MUTED).size(11.5));
-                        }
-                    }
+                    let note = match st.upnp.as_str() {
+                        "off" => format!("For the internet: open port {} on your router (forward it to this computer), or turn on the automatic way in Settings.", st.port),
+                        "forwarded" => format!("Your router opened port {}.", st.port),
+                        "trying" => "Asking your router to open the port…".into(),
+                        other => format!(
+                            "Your router didn't open the port ({}). Open port {} by hand.",
+                            other.trim_start_matches("failed: "),
+                            st.port
+                        ),
+                    };
+                    ui.label(RichText::new(note).color(c_muted()).size(11.5));
                     ui.label(
-                        RichText::new("Open to the internet: anyone can try to connect, and traffic isn't encrypted. A password is strongly advised; the private network is safer.")
+                        RichText::new("From the internet, only people you give a code can come in, and it's encrypted. Browsers can't join that way.")
                             .size(11.5)
-                            .color(C_LIVE),
+                            .color(c_muted()),
                     );
                 }
                 for c in copied {
@@ -435,7 +492,7 @@ impl HearthApp {
                 }
             }
             if let (Some(st), true) = (&status, self.show_qr == Some(i)) {
-                Frame::new().fill(C_CARD).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                Frame::new().fill(c_card()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                     ui.label(RichText::new("Check that other people can reach this server").strong());
                     ui.horizontal_top(|ui| {
                         if let Some(t) = &tail {
@@ -443,39 +500,33 @@ impl HearthApp {
                                 .clone()
                                 .unwrap_or_else(|| format!("http://{}:{}/", t.dns_name.clone().or(t.ipv4.clone()).unwrap_or_default(), st.port));
                             ui.vertical(|ui| {
+                                // Two side by side must fit in the card.
+                                ui.set_max_width(170.0);
                                 qr_code(ui, &url, 130.0);
                                 ui.label(RichText::new("Private network").strong().size(12.0));
                                 ui.label(
                                     RichText::new("On a phone with the Tailscale app signed in to your network (or shared with), scan this. Works from anywhere, even on mobile data.")
                                         .size(11.0)
-                                        .color(C_MUTED),
+                                        .color(c_muted()),
                                 );
                             });
                             ui.add_space(10.0);
                         }
-                        if cfg.access != crate::server::Access::PrivateNetwork {
+                        if cfg.access == crate::server::Access::HomeNetwork {
                             let lan = format!("http://{}:{}/", st.lan_ip, st.port);
                             ui.vertical(|ui| {
+                                // Two side by side must fit in the card.
+                                ui.set_max_width(170.0);
                                 qr_code(ui, &lan, 130.0);
                                 ui.label(RichText::new("Same Wi-Fi").strong().size(12.0));
-                                ui.label(RichText::new("Scan with your phone's camera. If Hearth opens, people at home can join.").size(11.0).color(C_MUTED));
+                                ui.label(RichText::new("Scan with your phone's camera. If Hearth opens, people at home can join.").size(11.0).color(c_muted()));
                             });
-                        }
-                        if cfg.access == crate::server::Access::Internet {
-                            if let Some(ip) = &st.public_ip {
-                                ui.add_space(10.0);
-                                ui.vertical(|ui| {
-                                    qr_code(ui, &format!("http://{ip}:{}/", st.port), 130.0);
-                                    ui.label(RichText::new("Internet").strong().size(12.0));
-                                    ui.label(RichText::new("Turn Wi-Fi off on your phone, then scan.").size(11.0).color(C_MUTED));
-                                });
-                            }
                         }
                     });
                     ui.label(
                         RichText::new("Friends can also use \"Test connection\" on their Join card with your address before joining.")
                             .size(11.0)
-                            .color(C_MUTED),
+                            .color(c_muted()),
                     );
                 });
             }
@@ -507,8 +558,22 @@ impl HearthApp {
                         Err(e) => self.host_error = Some(e),
                     }
                 }
-                if status.is_some() && ui.add(accent_button("🔗 Invite")).on_hover_text("Make a server code a friend pastes into Join a server").clicked() {
+                // Where people can come in from anywhere, the code below is the usual way to invite.
+                let internet = cfg.access == crate::server::Access::Internet;
+                let invite = if internet { egui::Button::new("🔗 Invite") } else { accent_button("🔗 Invite") };
+                let tip = if internet { "Invite over the Hearth network (Tailscale)" } else { "Make a server code a friend pastes into Join a server" };
+                if status.is_some() && ui.add(invite).on_hover_text(tip).clicked() {
                     self.open_invite(ctx, i);
+                }
+                // Codes of the server's own guest list (no Tailscale needed).
+                if status.is_some() {
+                    let b = if internet { accent_button("🎟 Make a code") } else { egui::Button::new("🎟 Make a code") };
+                    if ui.add(b).on_hover_text("Invite someone, and see who can get in").clicked() {
+                        let addr = format!("127.0.0.1:{}", cfg.port);
+                        self.settings.remember_server(&cfg.name, &addr, "");
+                        self.connect(ctx, addr, String::new());
+                        self.open_guests(true);
+                    }
                 }
                 if ui.button("⚙ Settings").clicked() {
                     self.host_edit = Some((i, cfg.clone(), hosting::autostart_enabled(cfg)));
@@ -577,7 +642,8 @@ impl HearthApp {
                     ui.add(egui::DragValue::new(&mut cfg.port).range(1024..=65535));
                     ui.end_row();
                     ui.label("Password");
-                    ui.add(TextEdit::singleline(&mut cfg.password).password(true).hint_text("optional").desired_width(f32::INFINITY));
+                    let hint = if cfg.access == crate::server::Access::Internet { "not needed: codes do this" } else { "optional" };
+                    ui.add(TextEdit::singleline(&mut cfg.password).password(true).hint_text(hint).desired_width(f32::INFINITY));
                     ui.end_row();
                     ui.label("Largest file");
                     ui.add(egui::DragValue::new(&mut cfg.max_upload_mb).range(1..=100_000).suffix(" MB"));
@@ -587,22 +653,29 @@ impl HearthApp {
                 section_label(ui, "WHO CAN JOIN");
                 use crate::server::Access;
                 ui.radio_value(&mut cfg.access, Access::PrivateNetwork, "🔒 Private network only (recommended)");
-                ui.label(RichText::new("    Only devices on your Tailscale network, or people you share this computer with. Nothing is open to the internet.").size(11.0).color(C_MUTED));
+                ui.label(RichText::new("    Only devices on your Tailscale network, or people you share this computer with. Nothing is open to the internet.").size(11.0).color(c_muted()));
                 ui.radio_value(&mut cfg.access, Access::HomeNetwork, "🏠 Private network + home Wi-Fi");
-                ui.label(RichText::new("    Also devices connected to your home network.").size(11.0).color(C_MUTED));
-                ui.radio_value(&mut cfg.access, Access::Internet, "⚠ Anyone on the internet");
-                ui.label(RichText::new("    Needs an open port on your router. Anyone can try to connect: use a password.").size(11.0).color(C_MUTED));
+                ui.label(RichText::new("    Also devices connected to your home network.").size(11.0).color(c_muted()));
+                ui.radio_value(&mut cfg.access, Access::Internet, "🌐 From anywhere, with a code");
+                ui.label(RichText::new("    No Tailscale needed: each friend gets a code from you, and it's encrypted. Needs an open port on your router.").size(11.0).color(c_muted()));
                 if cfg.access == Access::Internet {
-                    ui.checkbox(&mut cfg.upnp, "Open the port on my router automatically (UPnP)");
-                    if cfg.password.is_empty() {
-                        ui.label(RichText::new("Set a password before opening this server to the internet.").color(C_LIVE));
+                    ui.checkbox(&mut cfg.upnp, "Open the port on my router automatically");
+                    if !cfg.upnp {
+                        ui.label(
+                            RichText::new(format!(
+                                "Open port {} on your router yourself (forward it to this computer), then type your home's internet address under Guests in the server.",
+                                cfg.port
+                            ))
+                            .size(11.0)
+                            .color(c_muted()),
+                        );
                     }
                 } else {
                     cfg.upnp = false;
                 }
                 ui.checkbox(&mut autostart, "Start this server when the computer starts")
                     .on_hover_text("It keeps running after you close Hearth or log out, and starts again by itself if it ever stops unexpectedly.");
-                ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(C_MUTED));
+                ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(c_muted()));
                 let clash = self.settings.hosted.iter().enumerate().any(|(i, h)| i != idx && h.port == cfg.port);
                 if clash {
                     ui.label(RichText::new("Another of your servers already uses this port.").color(C_LIVE));
@@ -614,7 +687,7 @@ impl HearthApp {
                         save = true;
                     }
                     if !new {
-                        ui.label(RichText::new("A running server restarts to use the new settings.").size(11.5).color(C_MUTED));
+                        ui.label(RichText::new("A running server restarts to use the new settings.").size(11.5).color(c_muted()));
                     }
                 });
             });
@@ -645,7 +718,7 @@ impl HearthApp {
         card_frame().show(ui, |ui| {
             ui.set_width(w - 40.0);
             ui.label(RichText::new("🔗  Join a server").size(20.0).strong());
-            ui.label(RichText::new("Paste the server code your friend sent, or type their server's address.").color(C_MUTED));
+            ui.label(RichText::new("Paste the server code your friend sent, or type their server's address.").color(c_muted()));
             ui.add_space(10.0);
             let mut go = false;
             egui::Grid::new("joinform").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
@@ -653,11 +726,9 @@ impl HearthApp {
                 ui.horizontal(|ui| {
                     let p = self.settings.profile.clone();
                     self.avatar(ui, &p, 26.0, 0.0);
-                    ui.label(RichText::new(&p.name).strong());
+                    ui.label(emoji::person_text(&p.name, 14.0).strong());
                     if ui.small_button("Edit profile").clicked() {
-                        self.profile_draft = self.settings.profile.clone();
-                        self.settings_tab = SettingsTab::Profile;
-                        self.show_settings = true;
+                        self.open_profile();
                     }
                 });
                 ui.end_row();
@@ -696,10 +767,16 @@ impl HearthApp {
                 {
                     let cell = Arc::new(std::sync::Mutex::new(None));
                     // With a server code, test the address inside it.
-                    let addr = crate::mesh::decode_invite(self.join_code.trim()).map(|i| i.a).unwrap_or_else(|| self.join_addr.trim().to_string());
+                    let inv = crate::mesh::decode_invite(self.join_code.trim());
+                    let door = inv.clone().and_then(|i| Some(crate::settings::Door { key: i.s?, pass: i.t, addrs: i.o }));
+                    let addr = inv.map(|i| i.a).unwrap_or_else(|| self.join_addr.trim().to_string());
+                    let door = door.or_else(|| self.settings.doors.get(&addr).cloned());
                     let (c2, ctx2) = (cell.clone(), ctx.clone());
                     std::thread::spawn(move || {
-                        *c2.lock().unwrap() = Some(crate::client::probe(&addr));
+                        *c2.lock().unwrap() = Some(match &door {
+                            Some(d) => crate::client::probe_door(&addr, d),
+                            None => crate::client::probe(&addr),
+                        });
                         ctx2.request_repaint();
                     });
                     self.probe = Some(cell);
@@ -728,7 +805,7 @@ impl HearthApp {
             if let Some(p) = self.mesh_progress.lock().unwrap().clone() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new(p).color(C_ACCENT).size(12.5));
+                    ui.label(RichText::new(p).color(c_accent()).size(12.5));
                 });
             }
             if go {
@@ -752,16 +829,14 @@ impl HearthApp {
                 for s in saved.iter().rev().take(6) {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), C_INPUT);
-                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&s.label), FontId::proportional(12.0), C_TEXT);
+                        self.server_icon(ui, rect, 8.0, s.icon.as_deref(), &s.label, c_input());
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&s.label).strong());
-                            ui.label(RichText::new(&s.addr).size(11.5).color(C_MUTED));
+                            ui.label(RichText::new(&s.addr).size(11.5).color(c_muted()));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.small_button("✖").on_hover_text("Forget").clicked() {
-                                self.settings.saved.retain(|x| x.addr != s.addr);
-                                self.settings.save();
+                                self.forget_server(&s.addr);
                             }
                             if ui.button("Join").clicked() {
                                 self.connect(ctx, s.addr.clone(), s.password.clone());
@@ -781,9 +856,21 @@ impl HearthApp {
                 match status {
                     ConnStatus::Connecting => {
                         ui.spinner();
-                        ui.label(RichText::new("Connecting…").size(18.0));
+                        let waiting = self.client.as_ref().is_some_and(|c| c.shared.lock().unwrap().waiting);
+                        ui.label(RichText::new(if waiting { "Waiting for the host" } else { "Connecting…" }).size(18.0));
                         if let Some(c) = &self.client {
-                            ui.label(RichText::new(&c.addr).color(C_MUTED));
+                            ui.label(RichText::new(&c.addr).color(c_muted()));
+                        }
+                        if waiting {
+                            ui.label("The host was asked to let you in. This goes on by itself once they say yes.");
+                            ui.add_space(12.0);
+                            if ui.add(egui::Button::new("Cancel").min_size(vec2(120.0, 32.0))).clicked() {
+                                if let Some(c) = &self.client {
+                                    self.left.insert(c.addr.clone());
+                                }
+                                self.rejoin = None;
+                                self.disconnect();
+                            }
                         }
                     }
                     ConnStatus::Failed(e) => {
@@ -793,7 +880,10 @@ impl HearthApp {
                         ui.label(RichText::new(format!(
                             "We couldn't stay connected to {addr}. Check your connection and that the host is running, then try again."
                         )));
-                        ui.label(RichText::new(e).size(12.0).color(C_MUTED));
+                        if !e.starts_with(crate::client::REJECTED) {
+                            ui.label(RichText::new("Hearth keeps trying by itself.").color(c_muted()));
+                        }
+                        ui.label(RichText::new(e).size(12.0).color(c_muted()));
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             let w = 260.0;
@@ -805,6 +895,10 @@ impl HearthApp {
                                 }
                             }
                             if ui.add(egui::Button::new("Cancel").min_size(vec2(120.0, 32.0))).clicked() {
+                                if let Some(c) = &self.client {
+                                    self.left.insert(c.addr.clone());
+                                }
+                                self.rejoin = None;
                                 self.disconnect();
                             }
                         });

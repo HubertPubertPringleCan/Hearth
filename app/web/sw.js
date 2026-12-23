@@ -15,7 +15,7 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.pathname.startsWith("/files/") || url.pathname === "/ws") return;
+  if (e.request.method !== "GET" || url.pathname.startsWith("/files/") || url.pathname.startsWith("/pictures/") || url.pathname === "/ws") return;
   // Network first, so a new version of the host is picked up; the cache covers offline starts.
   e.respondWith(
     fetch(e.request)

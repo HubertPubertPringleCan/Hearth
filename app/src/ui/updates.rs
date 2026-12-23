@@ -82,27 +82,27 @@ impl HearthApp {
         // Lay it out once off-screen to measure it, so the row can be centred.
         let draw = |me: &mut Self, ui: &mut Ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(small(&format!("version {}", update::current())).color(C_MUTED));
+            ui.label(small(&format!("version {}", update::current())).color(c_muted()));
             match &state {
                 UpdateState::Checking => {
                     ui.add(egui::Spinner::new().size(11.0));
-                    ui.label(small("Checking…").color(C_MUTED));
+                    ui.label(small("Checking…").color(c_muted()));
                 }
                 UpdateState::Downloading { info, got } => {
                     let pct = if info.size > 0 { got.load(Ordering::Relaxed) * 100 / info.size } else { 0 };
                     ui.add(egui::Spinner::new().size(11.0));
-                    ui.label(small(&format!("Downloading {} · {}%", info.version, pct.min(100))).color(C_ACCENT));
+                    ui.label(small(&format!("Downloading {} · {}%", info.version, pct.min(100))).color(c_accent()));
                     ctx.request_repaint_after(Duration::from_millis(200));
                 }
                 UpdateState::Ready { info, path } => {
                     ui.label(small(&format!("✔ {} is ready", info.version)).color(C_GREEN));
-                    if ui.add(egui::Button::new(small("Restart now").strong()).fill(C_ACCENT).small()).clicked() {
+                    if ui.add(egui::Button::new(small("Restart now").strong()).fill(c_accent()).small()).clicked() {
                         let p = path.clone();
                         me.restart_into_update(&ctx, &p);
                     }
                 }
                 UpdateState::Available { info, installable } => {
-                    ui.label(small(&format!("⬆ {} is out", info.version)).color(C_ACCENT));
+                    ui.label(small(&format!("⬆ {} is out", info.version)).color(c_accent()));
                     let (label, url) = if *installable { ("Download and install", None) } else { ("Download page", Some(update::releases_page())) };
                     if ui.add(egui::Button::new(small(label)).small()).clicked() {
                         match url {
@@ -179,27 +179,27 @@ impl HearthApp {
         let ctx = ui.ctx().clone();
         egui::Panel::top("update-bar")
             .exact_size(40.0)
-            .frame(Frame::new().fill(C_ACCENT_DARK).inner_margin(Margin::symmetric(14, 6)))
+            .frame(Frame::new().fill(c_accent_dark()).inner_margin(Margin::symmetric(14, 6)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(RichText::new("⬆").size(16.0).color(Color32::WHITE));
                     ui.label(RichText::new(&text).strong().color(Color32::WHITE));
                     match &action {
                         Some((_, path)) => {
-                            let busy = self.my_call.is_some() || self.share.is_some();
+                            let busy = self.my_call.is_some() || self.away.is_some() || self.share.is_some();
                             ui.label(
                                 RichText::new(if busy { "Restarting leaves the call." } else { "It starts the next time Hearth opens, or now:" })
                                     .color(Color32::from_white_alpha(200))
                                     .size(12.5),
                             );
-                            if ui.add(egui::Button::new(RichText::new("Restart now").strong()).fill(C_ACCENT)).clicked() {
+                            if ui.add(egui::Button::new(RichText::new("Restart now").strong()).fill(c_accent())).clicked() {
                                 let p = path.clone();
                                 self.restart_into_update(&ctx, &p);
                             }
                         }
                         None => {
                             ui.label(RichText::new("This copy can't update itself (its folder can't be written).").color(Color32::from_white_alpha(200)).size(12.5));
-                            if ui.add(egui::Button::new("Download page").fill(C_ACCENT)).clicked() {
+                            if ui.add(egui::Button::new("Download page").fill(c_accent())).clicked() {
                                 ctx.open_url(egui::OpenUrl::new_tab(update::releases_page()));
                             }
                         }
@@ -221,7 +221,7 @@ impl HearthApp {
         if !installable {
             ui.label(
                 RichText::new("This copy isn't an AppImage Hearth can replace, so new versions are only announced.")
-                    .color(C_MUTED)
+                    .color(c_muted())
                     .size(12.0),
             );
         }
@@ -247,7 +247,7 @@ impl HearthApp {
                 ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
             }
             UpdateState::Available { info, installable } => {
-                ui.label(RichText::new(format!("Hearth {} is out.", info.version)).color(C_ACCENT).strong());
+                ui.label(RichText::new(format!("Hearth {} is out.", info.version)).color(c_accent()).strong());
                 if *installable {
                     if ui.add(accent_button(format!("⬇ Download and install ({})", crate::client::human_size(info.size)))).clicked() {
                         self.start_download(ctx, info.clone());

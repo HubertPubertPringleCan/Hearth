@@ -14,3 +14,33 @@ chmod +x Hearth-Linux-x86_64.AppImage
 ```
 
 Linux only for now. There are no Windows or macOS builds.
+
+## Updates are signed
+
+From 1.0.5 on, Hearth only installs updates signed with a key that stays on its maker's computer. GitHub builds each version but doesn't have the key, so someone who breaks into the GitHub account can't push an update to you. The first download still has to be trusted, so get it from this page.
+
+For the maker: push, then run `bash app/tools/publish.sh`. It fetches GitHub's build of that exact commit, asks for the key's passphrase, signs it and publishes it. Until then, nobody is offered the new version. The accepted keys are in `app/release-keys.pub`.
+
+## Hosting without Tailscale
+
+A server can also take people straight from the internet. Each friend gets a code from you; without one nobody gets in, and everything between their app and your server is encrypted. Tailscale keeps working next to it, and "Private network only" is still the default and what we recommend for now.
+
+**Set it up.** In your server's ⚙ Settings, set "Who can join" to **From anywhere, with a code**. Your router has to let connections in on the server's port (7777 unless you changed it). Tick "Open the port on my router automatically" (it works with routers that offer NAT-PMP or UPnP), or forward that port to your computer yourself and type your home's internet address (or a name for it) under **Guests > Your own address**. A password isn't needed for this.
+
+**Invite people.** Press **Invite** in the server, say who the code is for and how long it's good, and send it to that person privately. It works once. They paste it into "Server Code" under "Join a server". Turn on "Ask me before letting new people in" if you want to say yes to each one.
+
+On a computer without a screen, run the server and make codes from the command line:
+
+```bash
+hearth --server --data DIR --access internet --upnp
+hearth --invite --data DIR --label Sam              # good for 24 hours
+hearth --invite --data DIR --admin --hours 1        # may manage the server
+```
+
+**More devices.** The account number says who you are, but it doesn't get you in by itself. To add a second computer, enter the same number there (Settings > Account), then use a device code made on a device that's already in (**Devices** in the server, or **Guests** for the host). The host can make one for anybody.
+
+**Removing people.** Under **Guests**, remove a person or a single device. They're out at once. A new code lets a removed person back in.
+
+**When your home address changes.** Apps that are connected learn new addresses by themselves. If someone's app can't find the server any more, send them any new code for it, or an address code (**Guests > Copy address code**), which you can give to everybody: it never lets anyone new in.
+
+**Limits.** Your internet connection has to accept incoming connections. Some providers share one address among several homes, and then this can't work; use Tailscale. Web browsers, and so phones, can't join from the internet. Once your account number has devices on a server, a browser can't use that number there either, not even over Tailscale: give the browser its own.

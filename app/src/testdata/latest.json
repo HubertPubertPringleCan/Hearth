@@ -1,0 +1,7 @@
+{
+ "version": "99.0.0",
+ "url": "app.sh",
+ "sha256": "87a30084f0d2807383126ad29a6ac6e3f58c17e3f78dedae8a20e85cda2c99a2",
+ "size": 72,
+ "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgFutM3bWXZh5JaO3Tx+XyJJiRES\nTzvT9Bv/lGSJGFHFQAAAANaGVhcnRoLXVwZGF0ZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtz\nc2gtZWQyNTUxOQAAAEAOdseyxOgnGB+qpIRwV3V+qjMb0mvj7SwXAjrFJFuxpX+ecbAjSV\nRbECFxwjjjhF+BGBdT/Yqw8qDbQ+sFW8UC\n-----END SSH SIGNATURE-----\n"
+}

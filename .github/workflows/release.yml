@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-linux:
@@ -22,35 +22,12 @@ jobs:
         run: sh tools/make-appimage.sh
       - name: Name the file for Linux
         run: cp app/dist/Hearth-x86_64.AppImage Hearth-Linux-x86_64.AppImage
-      - name: Read the version
-        id: version
-        run: echo "v=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
-      - name: Describe the release for Hearth's updater
-        env:
-          VERSION: ${{ steps.version.outputs.v }}
-        run: |
-          printf '{"version":"%s","url":"Hearth-Linux-x86_64.AppImage","sha256":"%s","size":%s}\n' \
-            "$VERSION" "$(sha256sum Hearth-Linux-x86_64.AppImage | cut -d' ' -f1)" "$(stat -c%s Hearth-Linux-x86_64.AppImage)" > latest.json
-          cat latest.json
-      - name: Publish rolling "latest" release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.v }}
-        run: |
-          gh release delete latest --cleanup-tag --yes || true
-          gh release create latest Hearth-Linux-x86_64.AppImage latest.json \
-            --title "Hearth $VERSION for Linux (latest)" \
-            --notes "Hearth $VERSION, Linux x86_64 AppImage, built from commit ${GITHUB_SHA::7}. Make it executable (chmod +x) and run it." \
-            --latest
-      - name: Keep a permanent release for this version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.v }}
-        run: |
-          if ! gh release view "v$VERSION" >/dev/null 2>&1; then
-            cp Hearth-Linux-x86_64.AppImage "Hearth-$VERSION-Linux-x86_64.AppImage"
-            gh release create "v$VERSION" "Hearth-$VERSION-Linux-x86_64.AppImage" \
-              --title "Hearth $VERSION for Linux" \
-              --notes "Hearth $VERSION, Linux x86_64 AppImage, built from commit ${GITHUB_SHA::7}." \
-              --latest=false
-          fi
+      # Only built here. It's published once its maker has signed it: app/tools/publish.sh
+      - name: Keep the build for signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: hearth-linux
+          path: Hearth-Linux-x86_64.AppImage
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

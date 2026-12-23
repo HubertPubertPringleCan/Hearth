@@ -8,7 +8,7 @@ use egui::ColorImage;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,6 +20,8 @@ pub const AUTO_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
 pub const THUMB_MAX: u32 = 480;
 /// Upload data queued before the reader waits.
 const UPLOAD_BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
+/// How a refusal by the host starts (trying again by itself wouldn't help).
+pub const REJECTED: &str = "The host said no: ";
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum ConnStatus {
@@ -72,6 +74,18 @@ pub struct Shared {
     pub current_channel: u32,
     /// New messages from others, for notifications.
     pub incoming: Vec<ChatMessage>,
+    /// This server's custom emojis and stickers.
+    pub emojis: Vec<CustomEmoji>,
+    /// On the guest list, but an admin has to let me in first.
+    pub waiting: bool,
+    /// The guest list, once asked for with `GetGuests`.
+    pub guests: Option<Guests>,
+    /// The code asked for last: itself, until when it's good, and who it's for. Or why there's none.
+    pub new_code: Option<Result<(String, u64, String), String>>,
+    /// Where the server says it can be reached.
+    pub addrs: Vec<String>,
+    /// Not on screen: every new message counts as unread.
+    hidden: bool,
     downloads: HashMap<u64, Download>,
 }
 
@@ -96,26 +110,13 @@ pub struct Client {
     ctx: egui::Context,
     /// Web viewers of my stream (they get still pictures).
     pub web_viewers: Arc<std::sync::atomic::AtomicU32>,
-}
-
-fn resolve(addr: &str) -> Result<std::net::SocketAddr, String> {
-    let addr = addr.trim();
-    let with_port = if addr.parse::<std::net::SocketAddr>().is_ok() || addr.rsplit_once(':').map_or(false, |(h, p)| !h.contains(':') && p.parse::<u16>().is_ok()) {
-        addr.to_string()
-    } else if addr.contains(':') && !addr.starts_with('[') {
-        format!("[{addr}]:{DEFAULT_PORT}")
-    } else {
-        format!("{addr}:{DEFAULT_PORT}")
-    };
-    with_port
-        .to_socket_addrs()
-        .map_err(|e| format!("Can't find \"{addr}\": {e}"))?
-        .next()
-        .ok_or_else(|| format!("Can't find \"{addr}\""))
+    /// Pictures asked for here, and what has arrived of them.
+    pictures: Arc<Mutex<HashMap<String, (Instant, crate::pictures::Incoming)>>>,
 }
 
 impl Client {
-    pub fn connect(addr: &str, profile: Profile, password: &str, account: &str, device: &str, ctx: egui::Context) -> Self {
+    /// A client that isn't connected to anything (yet).
+    pub fn idle(addr: &str, ctx: egui::Context) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             status: ConnStatus::Connecting,
             me: 0,
@@ -133,9 +134,15 @@ impl Client {
             ping_ms: None,
             current_channel: 0,
             incoming: Vec::new(),
+            emojis: Vec::new(),
+            waiting: false,
+            guests: None,
+            new_code: None,
+            addrs: Vec::new(),
+            hidden: false,
             downloads: HashMap::new(),
         }));
-        let client = Client {
+        Client {
             addr: addr.trim().to_string(),
             outbox: Arc::new(Outbox::default()),
             shared,
@@ -145,47 +152,165 @@ impl Client {
             next_id: Arc::new(AtomicU64::new(1)),
             ctx,
             web_viewers: Arc::new(std::sync::atomic::AtomicU32::new(0)),
-        };
-        let hello = C2S::Hello {
+            pictures: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Connect to a server: through its door when it has one, else the plain way.
+    pub fn connect(addr: &str, door: Option<crate::settings::Door>, profile: Profile, password: &str, account: &str, device: &str, ctx: egui::Context) -> Self {
+        let client = Self::idle(addr, ctx);
+        let c = client.clone();
+        let mut hello = C2S::Hello {
             profile,
             password: password.to_string(),
             version: PROTOCOL_VERSION,
             account: account.to_string(),
             device: device.to_string(),
+            contact: crate::dm::my_contact(),
+            local_key: String::new(),
         };
-        let a = addr.to_string();
-        let wv = client.web_viewers.clone();
-        let (outbox, shared, video, audio, socket, ctx) = (
-            client.outbox.clone(),
-            client.shared.clone(),
-            client.video.clone(),
-            client.audio.clone(),
-            client.socket.clone(),
-            client.ctx.clone(),
-        );
         std::thread::spawn(move || {
-            let result = run_connection(&a, hello, outbox.clone(), shared.clone(), video.clone(), audio.clone(), socket, wv, ctx.clone());
-            outbox.close();
-            video.lock().unwrap().clear();
-            *audio.lock().unwrap() = None;
-            let mut s = shared.lock().unwrap();
+            if let C2S::Hello { local_key, .. } = &mut hello {
+                if door.is_none() {
+                    *local_key = crate::hosting::local_key_for(&c.addr);
+                }
+            }
+            let result = run_connection(&c, door, hello);
+            c.outbox.close();
+            c.video.lock().unwrap().clear();
+            *c.audio.lock().unwrap() = None;
+            let mut s = c.shared.lock().unwrap();
             if let Err(e) = result {
-                crate::settings::log_line(&format!("connection to {a} paused: {e}"));
+                crate::settings::log_line(&format!("connection to {} paused: {e}", c.addr));
                 s.status = ConnStatus::Failed(e);
             } else if s.status != ConnStatus::Connecting {
                 s.status = ConnStatus::Failed("The connection to the host was lost.".into());
             }
-            ctx.request_repaint();
+            drop(s);
+            c.ctx.request_repaint();
         });
         client
+    }
+
+    /// Whether the server knows looks, custom emojis and private messages.
+    pub fn modern(&self) -> bool {
+        self.shared.lock().unwrap().settings.features >= 1
+    }
+
+    /// Ask for a picture this computer doesn't have (again every now and then, while it's wanted).
+    pub fn want_picture(&self, id: &str) {
+        let mut p = self.pictures.lock().unwrap();
+        if p.get(id).is_some_and(|(t, _)| t.elapsed() < Duration::from_secs(8)) || !crate::pictures::valid_id(id) {
+            return;
+        }
+        p.insert(id.to_string(), (Instant::now(), crate::pictures::Incoming { size: 0, data: Vec::new() }));
+        drop(p);
+        self.send(&C2S::GetPicture { id: id.to_string() });
+    }
+
+    /// Send a picture the other side asked for, if it's on this computer.
+    fn send_picture(&self, id: String) {
+        if crate::pictures::path(&id).is_none() {
+            return;
+        }
+        let outbox = self.outbox.clone();
+        std::thread::spawn(move || {
+            let Some(bytes) = crate::pictures::read(&id) else { return };
+            for (at, size, data) in crate::pictures::parts(&bytes) {
+                outbox.push(Lane::Bulk, encode_json(&C2S::PicturePart { id: id.clone(), at, size, data }));
+            }
+        });
+    }
+
+    fn picture_part(&self, id: &str, at: u32, size: u32, data: &str) {
+        let mut p = self.pictures.lock().unwrap();
+        let Some((t, inc)) = p.get_mut(id) else { return };
+        *t = Instant::now();
+        if !inc.add(at, size, data) {
+            p.remove(id);
+        } else if inc.complete() {
+            let Some((_, inc)) = p.remove(id) else { return };
+            drop(p);
+            crate::pictures::receive(id, &inc.data);
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Take in one packet from the host.
+    pub fn on_packet(&self, kind: u8, body: &[u8]) -> Result<(), String> {
+        match kind {
+            KIND_JSON => {
+                let Ok(msg) = serde_json::from_slice::<S2C>(body) else { return Ok(()) };
+                return self.on_message(msg);
+            }
+            KIND_VIDEO if body.len() >= 5 => {
+                let user = u32::from_be_bytes(body[..4].try_into().unwrap());
+                let key = body[4] & VIDEO_FLAG_KEY != 0;
+                if let Some(d) = self.video.lock().unwrap().get(&user) {
+                    d.push(key, &body[5..]);
+                }
+            }
+            KIND_AUDIO if body.len() >= 5 => {
+                let user = u32::from_be_bytes(body[..4].try_into().unwrap());
+                if let Some(a) = self.audio.lock().unwrap().as_ref() {
+                    a.on_audio(user, body[4], &body[5..]);
+                }
+            }
+            KIND_FILE if body.len() >= 8 => {
+                let rid = u64::from_be_bytes(body[..8].try_into().unwrap());
+                on_file_data(&self.shared, rid, &body[8..], &self.ctx);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn on_message(&self, msg: S2C) -> Result<(), String> {
+        match msg {
+            S2C::Rejected { reason } => return Err(format!("{REJECTED}{reason}")),
+            S2C::WebViewers { count } => self.web_viewers.store(count, Ordering::Relaxed),
+            S2C::NeedPicture { id } => self.send_picture(id),
+            S2C::PicturePart { id, at, size, data } => self.picture_part(&id, at, size, &data),
+            S2C::Relay { from, data } => crate::dm::relayed(self, from, &data),
+            msg => {
+                // People who can be messaged privately: keep where they are up to date.
+                match &msg {
+                    S2C::Welcome { members, you, .. } => members.iter().filter(|m| m.id != *you).for_each(|m| crate::dm::seen(self, m)),
+                    S2C::MemberJoined { member } | S2C::MemberUpdated { member } => crate::dm::seen(self, member),
+                    S2C::MemberLeft { id } => crate::dm::gone(self, *id),
+                    _ => {}
+                }
+                on_message(&self.shared, msg, &self.ctx);
+                self.ctx.request_repaint();
+            }
+        }
+        Ok(())
     }
 
     pub fn send(&self, msg: &C2S) {
         self.outbox.send(msg);
     }
 
+    /// Whether this server is on screen.
+    pub fn set_hidden(&self, hidden: bool) {
+        let mut s = self.shared.lock().unwrap();
+        s.hidden = hidden;
+        if !hidden {
+            let ch = s.current_channel;
+            s.unread.remove(&ch);
+        }
+    }
+
+    /// A private conversation (see `dm`) rather than a server.
+    pub fn is_dm(&self) -> bool {
+        self.addr.starts_with(crate::dm::PREFIX)
+    }
+
     pub fn disconnect(&self) {
-        self.outbox.close();
+        // Conversations go on in the background: only what's on screen ends.
+        if !self.is_dm() {
+            self.outbox.close();
+        }
         if let Some(s) = self.socket.lock().unwrap().as_ref() {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
@@ -220,7 +345,7 @@ impl Client {
     }
 
     /// Send a file (with optional text) to a channel.
-    pub fn upload(&self, path: PathBuf, channel: u32, text: String) {
+    pub fn upload(&self, path: PathBuf, channel: u32, text: String, emojis: Vec<EmojiRef>) {
         let upload_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -244,7 +369,7 @@ impl Client {
                     return;
                 }
             };
-            outbox.send(&C2S::UploadBegin { upload_id, channel, text, name, size });
+            outbox.send(&C2S::UploadBegin { upload_id, channel, text, name, size, emojis });
             let mut buf = vec![0u8; FILE_CHUNK];
             let id = upload_id.to_be_bytes();
             let mut last_paint = Instant::now();
@@ -325,32 +450,101 @@ fn decode_image(bytes: &[u8]) -> Result<(Arc<ColorImage>, Arc<ColorImage>), Stri
     Ok((Arc::new(thumb_ci), Arc::new(full_ci)))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_connection(
-    addr: &str,
-    hello: C2S,
-    outbox: Arc<Outbox>,
-    shared: Arc<Mutex<Shared>>,
-    video: Arc<Mutex<HashMap<u32, VideoDecoder>>>,
-    audio: Arc<Mutex<Option<AudioEngine>>>,
-    socket: Arc<Mutex<Option<TcpStream>>>,
-    web_viewers: Arc<std::sync::atomic::AtomicU32>,
-    ctx: egui::Context,
-) -> Result<(), String> {
-    let stream = crate::mesh::dial(addr, Duration::from_secs(8))?;
-    stream.set_nodelay(true).ok();
-    *socket.lock().unwrap() = stream.try_clone().ok();
-    {
-        let ob = outbox.clone();
-        let w = stream.try_clone().map_err(|e| e.to_string())?;
+/// This device's lasting key, for servers with a guest list.
+fn my_identity() -> Result<&'static crate::door::Identity, String> {
+    static ME: std::sync::OnceLock<Result<crate::door::Identity, String>> = std::sync::OnceLock::new();
+    ME.get_or_init(|| crate::door::Identity::load(&crate::settings::config_dir().join("device.key")).map_err(|e| format!("This device's key can't be used: {e}")))
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+type Lines = (Box<dyn Read + Send>, Box<dyn std::io::Write + Send>, TcpStream);
+
+fn knock_at(addr: &str, key: &crate::door::Key, pass: Option<&crate::door::Pass>) -> Result<Lines, String> {
+    let s = crate::mesh::dial(addr, Duration::from_secs(6))?;
+    s.set_nodelay(true).ok();
+    let sock = s.try_clone().map_err(|e| e.to_string())?;
+    match crate::door::enter(s, my_identity()?, key, pass) {
+        Ok((r, w)) => Ok((Box::new(r), Box::new(w), sock)),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(format!("Something at {addr} answered, but it couldn't prove that it's this server. Nothing was sent to it.")),
+        Err(_) => Err(format!("{addr} hung up without a word. Servers do that when this device isn't on their guest list (any more), when a code was already used or is too old, or when this computer's date is wrong.")),
+    }
+}
+
+/// Get through a server's door: where it was last time, else at all its addresses at once.
+fn through_door(addr: &str, door: &crate::settings::Door) -> Result<Lines, String> {
+    static LAST: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    let key: crate::door::Key = crate::door::unhex(&door.key).ok_or("This server's saved key is damaged. Join again with a new code.")?;
+    let pass: Option<crate::door::Pass> = door.pass.as_deref().and_then(crate::door::unhex);
+    let mut places = vec![addr.to_string()];
+    places.extend(door.addrs.iter().cloned());
+    let mut seen = std::collections::HashSet::new();
+    places.retain(|p| seen.insert(p.clone()));
+    let last = LAST.lock().unwrap().iter().find(|(k, _)| *k == door.key).map(|(_, a)| a.clone());
+    if let Some(l) = last.filter(|l| places.contains(l)) {
+        match knock_at(&l, &key, pass.as_ref()) {
+            Ok(x) => return Ok(x),
+            Err(e) if places.len() == 1 => return Err(e),
+            Err(_) => places.retain(|p| *p != l),
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    for p in places {
+        let tx = tx.clone();
         std::thread::spawn(move || {
-            ob.run_writer(&w);
-            let _ = w.shutdown(std::net::Shutdown::Both);
+            let r = knock_at(&p, &key, pass.as_ref());
+            let _ = tx.send((p, r));
         });
     }
-    outbox.send(&hello);
+    drop(tx);
+    let mut why: Option<String> = None;
+    for (p, r) in rx {
+        match r {
+            Ok(x) => {
+                let mut l = LAST.lock().unwrap();
+                l.retain(|(k, _)| *k != door.key);
+                l.push((door.key.clone(), p));
+                return Ok(x);
+            }
+            // Someone answering says more than nobody answering.
+            Err(e) => {
+                if why.as_ref().is_none_or(|w| w.starts_with("Couldn't reach") || w.starts_with("Can't find")) {
+                    why = Some(e);
+                }
+            }
+        }
+    }
+    Err(why.unwrap_or_else(|| "This server has no address.".into()))
+}
+
+fn plain_lines(addr: &str) -> Result<Lines, String> {
+    let s = crate::mesh::dial(addr, Duration::from_secs(8))?;
+    s.set_nodelay(true).ok();
+    let copy = || s.try_clone().map_err(|e| e.to_string());
+    Ok((Box::new(copy()?), Box::new(copy()?), copy()?))
+}
+
+fn run_connection(c: &Client, door: Option<crate::settings::Door>, hello: C2S) -> Result<(), String> {
+    // A server known by its key is never talked to any other way.
+    let (r, w, stream) = match &door {
+        Some(d) => through_door(&c.addr, d)?,
+        None => plain_lines(&c.addr)?,
+    };
+    *c.socket.lock().unwrap() = stream.try_clone().ok();
+    // Given up on while still connecting.
+    if c.outbox.is_closed() {
+        return Ok(());
+    }
     {
-        let ob = outbox.clone();
+        let ob = c.outbox.clone();
+        std::thread::spawn(move || {
+            ob.run_writer(w);
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        });
+    }
+    c.outbox.send(&hello);
+    {
+        let ob = c.outbox.clone();
         std::thread::spawn(move || {
             while !ob.is_closed() {
                 ob.send(&C2S::Ping { t: now_millis() });
@@ -358,62 +552,40 @@ fn run_connection(
             }
         });
     }
-    let mut reader = BufReader::with_capacity(512 * 1024, stream);
+    let mut reader = BufReader::with_capacity(512 * 1024, r);
     loop {
         let (kind, body) = match read_packet(&mut reader) {
             Ok(p) => p,
             Err(_) => {
-                let s = shared.lock().unwrap();
-                if s.status == ConnStatus::Connecting {
+                if c.status() == ConnStatus::Connecting {
                     return Err("The host closed the connection.".into());
                 }
                 return Ok(());
             }
         };
-        match kind {
-            KIND_JSON => {
-                let Ok(msg) = serde_json::from_slice::<S2C>(&body) else { continue };
-                if let S2C::Rejected { reason } = &msg {
-                    return Err(format!("The host said no: {reason}"));
-                }
-                if let S2C::WebViewers { count } = &msg {
-                    web_viewers.store(*count, Ordering::Relaxed);
-                }
-                on_message(&shared, msg, &ctx);
-                ctx.request_repaint();
-            }
-            KIND_VIDEO if body.len() >= 5 => {
-                let user = u32::from_be_bytes(body[..4].try_into().unwrap());
-                let key = body[4] & VIDEO_FLAG_KEY != 0;
-                if let Some(d) = video.lock().unwrap().get(&user) {
-                    d.push(key, &body[5..]);
-                }
-            }
-            KIND_AUDIO if body.len() >= 5 => {
-                let user = u32::from_be_bytes(body[..4].try_into().unwrap());
-                if let Some(a) = audio.lock().unwrap().as_ref() {
-                    a.on_audio(user, body[4], &body[5..]);
-                }
-            }
-            KIND_FILE if body.len() >= 8 => {
-                let rid = u64::from_be_bytes(body[..8].try_into().unwrap());
-                on_file_data(&shared, rid, &body[8..], &ctx);
-            }
-            _ => {}
-        }
+        c.on_packet(kind, &body)?;
     }
 }
 
 fn on_message(shared: &Arc<Mutex<Shared>>, msg: S2C, ctx: &egui::Context) {
     let mut s = shared.lock().unwrap();
     match msg {
-        S2C::Welcome { you, settings, channels, members, history, is_admin, .. } => {
+        S2C::Waiting => s.waiting = true,
+        S2C::Guests { guests } => s.guests = Some(guests),
+        S2C::Code { code, until, label } => s.new_code = Some(Ok((code, until, label))),
+        S2C::CodeFailed { reason } => s.new_code = Some(Err(reason)),
+        S2C::Addresses { addrs } => s.addrs = addrs.into_iter().filter(|a| crate::guests::clean_address(a).is_some()).take(12).collect(),
+        S2C::Welcome { you, settings, channels, members, history, is_admin, emojis, .. } => {
+            s.waiting = false;
             s.status = ConnStatus::Connected;
             s.me = you;
             s.server_name = settings.name.clone();
             s.max_upload = settings.max_upload_mb * 1024 * 1024;
             s.settings = settings;
-            s.current_channel = channels.iter().find(|c| c.kind == ChannelKind::Text).or(channels.first()).map(|c| c.id).unwrap_or(0);
+            // Coming back after a break: the same channel as before.
+            if !channels.iter().any(|c| c.id == s.current_channel) {
+                s.current_channel = channels.iter().find(|c| c.kind == ChannelKind::Text).or(channels.first()).map(|c| c.id).unwrap_or(0);
+            }
             s.channels = channels;
             s.members = members.into_iter().map(|m| (m.id, m)).collect();
             s.messages.clear();
@@ -421,9 +593,16 @@ fn on_message(shared: &Arc<Mutex<Shared>>, msg: S2C, ctx: &egui::Context) {
                 s.messages.entry(m.channel).or_default().push(m);
             }
             s.is_admin = is_admin;
+            s.emojis = emojis;
         }
-        S2C::Rejected { .. } => {}
+        S2C::Emojis { emojis } => s.emojis = emojis,
+        // Handled before getting here.
+        S2C::Rejected { .. } | S2C::NeedPicture { .. } | S2C::PicturePart { .. } | S2C::Relay { .. } => {}
         S2C::MemberJoined { member } | S2C::MemberUpdated { member } => {
+            // Being made an admin (or not any more) while connected.
+            if member.id == s.me {
+                s.is_admin = member.is_host;
+            }
             s.members.insert(member.id, member);
         }
         S2C::MemberLeft { id } => {
@@ -433,7 +612,7 @@ fn on_message(shared: &Arc<Mutex<Shared>>, msg: S2C, ctx: &egui::Context) {
             }
         }
         S2C::Message { msg } => {
-            if msg.channel != s.current_channel {
+            if (s.hidden && msg.author != s.me) || (!s.hidden && msg.channel != s.current_channel) {
                 *s.unread.entry(msg.channel).or_default() += 1;
             }
             if msg.author != s.me {
@@ -628,6 +807,12 @@ pub fn overall_progress(items: &[(u64, u64)]) -> f32 {
         .map(|&(done, total)| if total == 0 { 1.0 } else { (done as f64 / total as f64).clamp(0.0, 1.0) })
         .sum();
     (sum / (items.len() as f64).max(1.0)) as f32
+}
+
+/// Check that the server of a code answers and lets this device in, without joining (the code
+/// stays unused).
+pub fn probe_door(addr: &str, door: &crate::settings::Door) -> Result<String, String> {
+    through_door(addr, door).map(|_| "Reached the server, and it's the right one. The connection is encrypted.".into())
 }
 
 /// Check that a Hearth server answers at an address, without joining it.

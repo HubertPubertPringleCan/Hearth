@@ -1,14 +1,30 @@
 //! The window: home (host or join), and a server view with channels, chat, calls and the
 //! stream stage, plus profile, audio, notification and server settings.
 
+mod crop;
 mod drafts;
+mod effects;
+mod emoji;
+mod guests;
 mod home;
+mod looks;
+mod maker;
 mod meshui;
+mod messages;
 mod network;
+mod pics;
+mod profile;
 mod server;
+mod session;
+mod shaders;
+mod setup;
 mod soundboard;
+mod strip;
+mod teststream;
+mod theme;
 mod updates;
-mod video;
+pub mod video;
+pub mod watch;
 mod windows;
 
 use crate::audio::{AudioEngine, AudioTest, VoiceSettings};
@@ -24,17 +40,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+pub use theme::*;
 
-pub const C_RAIL: Color32 = Color32::from_rgb(0x14, 0x15, 0x18);
-pub const C_SIDE: Color32 = Color32::from_rgb(0x1c, 0x1d, 0x21);
-pub const C_MAIN: Color32 = Color32::from_rgb(0x24, 0x26, 0x2b);
-pub const C_CARD: Color32 = Color32::from_rgb(0x2c, 0x2e, 0x34);
-pub const C_INPUT: Color32 = Color32::from_rgb(0x32, 0x34, 0x3b);
-pub const C_HOVER: Color32 = Color32::from_rgb(0x38, 0x3a, 0x42);
-pub const C_TEXT: Color32 = Color32::from_rgb(0xea, 0xe7, 0xe2);
-pub const C_MUTED: Color32 = Color32::from_rgb(0x9b, 0x9c, 0xa3);
-pub const C_ACCENT: Color32 = Color32::from_rgb(0xf0, 0x8a, 0x3c);
-pub const C_ACCENT_DARK: Color32 = Color32::from_rgb(0x5c, 0x37, 0x1c);
 pub const C_LIVE: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
 pub const C_GREEN: Color32 = Color32::from_rgb(0x3e, 0xcf, 0x6e);
 pub const C_GO: Color32 = Color32::from_rgb(0x2d, 0x8a, 0x4e);
@@ -67,29 +74,8 @@ pub fn name_color(name: &str) -> Color32 {
 }
 
 pub fn setup_style(ctx: &egui::Context) {
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = C_MAIN;
-    v.window_fill = C_CARD;
-    v.window_stroke = Stroke::new(1.0, Color32::from_rgb(0x3a, 0x3c, 0x44));
-    v.window_corner_radius = CornerRadius::same(12);
-    v.extreme_bg_color = C_INPUT;
-    v.faint_bg_color = C_CARD;
-    v.hyperlink_color = C_ACCENT;
-    v.selection.bg_fill = C_ACCENT_DARK;
-    v.selection.stroke = Stroke::new(1.0, C_ACCENT);
-    v.override_text_color = Some(C_TEXT);
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = CornerRadius::same(6);
-    }
-    v.widgets.inactive.weak_bg_fill = C_INPUT;
-    v.widgets.inactive.bg_fill = C_INPUT;
-    v.widgets.hovered.weak_bg_fill = C_HOVER;
-    v.widgets.hovered.bg_fill = C_HOVER;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x55, 0x57, 0x60));
-    v.widgets.active.weak_bg_fill = C_ACCENT_DARK;
-    v.widgets.active.bg_fill = C_ACCENT;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x34, 0x36, 0x3d));
-    ctx.set_visuals(v);
+    emoji::install_fonts(ctx);
+    theme::set_visuals(ctx);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
         s.spacing.button_padding = vec2(10.0, 5.0);
@@ -115,7 +101,12 @@ pub fn local_time(unix: u64) -> String {
 }
 
 pub fn initials(name: &str) -> String {
-    let mut s: String = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
+    // Letters if there are any ("🔥 Hubert" is H), else whatever it starts with.
+    let first = |w: &str| w.chars().find(|c| c.is_alphanumeric());
+    let mut s: String = name.split_whitespace().filter_map(first).take(2).collect();
+    if s.is_empty() {
+        s = name.trim().chars().take(1).collect();
+    }
     if s.is_empty() {
         s = "?".into();
     }
@@ -126,7 +117,7 @@ pub fn initials(name: &str) -> String {
 pub fn logo(ui: &mut Ui, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let p = ui.painter();
-    let bg = if resp.hovered() { C_ACCENT } else { C_CARD };
+    let bg = if resp.hovered() { c_accent() } else { c_card() };
     p.rect_filled(rect, CornerRadius::same((size * 0.3) as u8), bg);
     let c = rect.center();
     let s = size * 0.32;
@@ -141,18 +132,19 @@ pub fn logo(ui: &mut Ui, size: f32) -> egui::Response {
         ];
         egui::Shape::convex_polygon(pts, color, Stroke::NONE)
     };
-    let outer = if resp.hovered() { Color32::WHITE } else { C_ACCENT };
+    let outer = if resp.hovered() { Color32::WHITE } else { c_accent() };
     p.add(flame(1.0, outer));
-    p.add(flame(0.5, if resp.hovered() { C_ACCENT } else { Color32::from_rgb(0xff, 0xd2, 0x7a) }));
+    p.add(flame(0.5, if resp.hovered() { c_accent() } else { Color32::from_rgb(0xff, 0xd2, 0x7a) }));
     resp
 }
 
 pub fn pill(ui: &mut Ui, text: &str, fill: Color32) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(10.5), Color32::WHITE);
+    let color = text_on(fill);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(10.5), color);
     let size = galley.size() + vec2(10.0, 4.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
     resp
 }
 
@@ -179,8 +171,8 @@ pub fn warning_sign(ui: &mut Ui, size: f32) -> egui::Response {
 }
 
 pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.into()).color(Color32::WHITE).strong())
-        .fill(C_ACCENT)
+    egui::Button::new(RichText::new(text.into()).color(c_on_accent()).strong())
+        .fill(c_accent())
         .corner_radius(CornerRadius::same(6))
 }
 
@@ -189,11 +181,11 @@ pub fn colored_button(text: impl Into<String>, fill: Color32) -> egui::Button<'s
 }
 
 pub fn section_label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(11.5).color(C_MUTED).strong());
+    ui.label(RichText::new(text).size(11.5).color(c_muted()).strong());
 }
 
 pub fn card_frame() -> Frame {
-    Frame::new().fill(C_CARD).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(20))
+    Frame::new().fill(c_card()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(20))
 }
 
 /// Decode a profile picture (base64 PNG).
@@ -205,15 +197,23 @@ fn decode_avatar(b64: &str) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw()))
 }
 
-/// Make a square 96 px profile picture from any image file.
+/// Make a square profile picture from any image file, as large as fits.
 pub fn make_avatar(path: &std::path::Path) -> Result<String, String> {
     use base64::Engine;
-    let img = image::open(path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
     let s = img.width().min(img.height());
-    let img = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s).resize_exact(96, 96, image::imageops::FilterType::Lanczos3);
-    let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(out.into_inner()))
+    let img = img.crop_imm((img.width() - s) / 2, (img.height() - s) / 2, s, s);
+    let mut text = String::new();
+    for side in [192, 160, 128, 96] {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.resize_exact(side, side, image::imageops::FilterType::Lanczos3).write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        text = base64::engine::general_purpose::STANDARD.encode(out.into_inner());
+        if text.len() <= MAX_AVATAR {
+            break;
+        }
+    }
+    Ok(text)
 }
 
 /// Show a desktop notification (through the desktop's notification service).
@@ -238,8 +238,8 @@ pub enum MainView {
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum SettingsTab {
-    Profile,
     Account,
+    Appearance,
     Audio,
     Soundboard,
     Notifications,
@@ -281,6 +281,38 @@ pub struct HearthApp {
     composer: String,
     focus_stream: Option<u32>,
     theater: bool,
+    /// Streams in windows of their own, and how far each stream is zoomed in.
+    pops: HashMap<u32, Arc<std::sync::Mutex<watch::Pop>>>,
+    zooms: HashMap<u32, watch::Zoom>,
+    /// Servers that aren't on screen but stay connected, by address.
+    parked: HashMap<String, Box<session::Away>>,
+    /// Servers left on purpose: not connected again by themselves.
+    left: std::collections::HashSet<String>,
+    /// When to try lost servers again, and how long to wait after that.
+    retry: HashMap<String, (Instant, Duration)>,
+    servers_checked: Option<Instant>,
+    /// The call to go back into once its server is reachable again.
+    rejoin: Option<u32>,
+    /// A page that covers the server: your profile, someone else's, private messages.
+    page: Option<profile::Page>,
+    pics: pics::Pics,
+    pic_job: Option<pics::PicJob>,
+    look_draft: Option<looks::LookDraft>,
+    picker: Option<emoji::Picker>,
+    maker: Option<maker::Maker>,
+    friend: messages::FriendBox,
+    /// Private contact details as last told to the servers.
+    told_contact: Option<Contact>,
+    chimed: Instant,
+    /// How things stand on each private network this computer is on.
+    nets: Arc<std::sync::Mutex<Vec<(crate::mesh::Net, crate::mesh::MeshStatus)>>>,
+    /// The server whose call goes on while another one is on screen.
+    away: Option<Box<session::Away>>,
+    /// That server has traded places with the one on screen for a moment.
+    in_away: bool,
+    /// Its stream was put back into the main window: go there.
+    want_call: bool,
+    ctx: egui::Context,
     watching: BTreeSet<u32>,
     decoder_attempts: HashMap<u32, usize>,
     thumbs: HashMap<u64, TextureHandle>,
@@ -293,6 +325,10 @@ pub struct HearthApp {
     show_golive: bool,
     draft: Quality,
     my_call: Option<u32>,
+    joined_at: Instant,
+    /// Test hook: scripted clicks already made, and buttons still to let go.
+    test_done: BTreeSet<usize>,
+    test_release: Vec<(bool, egui::Event)>,
     muted: bool,
     deafened: bool,
     picking: Option<(Receiver<Result<Vec<PathBuf>, String>>, u32)>,
@@ -303,8 +339,26 @@ pub struct HearthApp {
     /// Soundboard sounds, decoded (by file name).
     sounds: HashMap<String, Arc<std::sync::Mutex<soundboard::SoundLoad>>>,
     picking_sounds: Option<Receiver<Result<Vec<PathBuf>, String>>>,
-    /// Sounds just added, until they're known to play (file, name it was added as).
-    new_sounds: Vec<(String, String)>,
+    /// Sounds being unpacked, on their way to the soundboard or the crop editor.
+    opening: Vec<soundboard::Opening>,
+    /// The crop editor, while it's open.
+    crop: Option<crop::Crop>,
+    /// A video link's sound being fetched, the link, and why the last one didn't work.
+    grab: Option<crate::grab::Grab>,
+    sound_link: String,
+    grab_error: Option<String>,
+    /// The test stream window, the gameplay video being fetched for it, and what went wrong.
+    show_test_stream: bool,
+    clip_grab: Option<crate::grab::Grab>,
+    test_stream_error: Option<String>,
+    /// Open the test stream for watching as soon as it's live.
+    watch_test: bool,
+    /// Test hook: open "Customize server" once connected.
+    test_customize: bool,
+    /// Test hook: open the guest list once connected.
+    test_guests: bool,
+    /// The guest list window of the server on screen.
+    guests_win: Option<guests::GuestsWin>,
     /// Test hook: play soundboard sound I on frame F.
     test_play: Option<(u32, usize)>,
     /// A soundboard sound pressed while still loading: played once ready.
@@ -317,7 +371,7 @@ pub struct HearthApp {
     /// "Later" was pressed on the update bar.
     update_dismissed: bool,
     /// A sound being listened to in Settings, and its file.
-    sound_preview: Option<(std::process::Child, String)>,
+    sound_preview: Option<(media::SoundPlayer, String)>,
     picking_avatar: Option<Receiver<Result<Vec<PathBuf>, String>>>,
     /// This window's handles (refreshed every frame), so desktop pickers open on top of it.
     window_handles: Option<(raw_window_handle::RawWindowHandle, raw_window_handle::RawDisplayHandle)>,
@@ -392,6 +446,10 @@ pub struct HearthApp {
     online_checking: Arc<std::sync::atomic::AtomicBool>,
     /// "Use Hearth offline anyway" was pressed: stop greying out the home screen until back online.
     offline_dismissed: bool,
+    /// The setup page, while it's open.
+    setup: Option<setup::Setup>,
+    /// Still finding out whether the setup page should open by itself.
+    setup_undecided: bool,
 }
 
 /// Draw a QR code for `text`, `size` pixels wide.
@@ -420,6 +478,7 @@ impl HearthApp {
         let mut settings = Settings::load();
         let _ = media::capabilities(); // start checking encoders in the background
         std::thread::spawn(drafts::clear_old_pastes);
+        std::thread::spawn(media::clear_old_unpacked);
         if screenshot.is_none() && std::env::var_os("HEARTH_NO_AUTOSTART_UPKEEP").is_none() {
             let (hosted, first) = (settings.hosted.clone(), !settings.autostart_set_up);
             std::thread::spawn(move || hosting::upkeep_autostart(&hosted, first));
@@ -435,6 +494,7 @@ impl HearthApp {
         let draft = settings.quality.clone();
         let host_status = settings.hosted.iter().map(hosting::status).collect();
         let profile_draft = settings.profile.clone();
+        let setup_undecided = !settings.setup_done && connect.is_none();
         let mut app = HearthApp {
             host_status,
             profile_draft,
@@ -450,6 +510,27 @@ impl HearthApp {
             composer: String::new(),
             focus_stream: None,
             theater: false,
+            pops: HashMap::new(),
+            zooms: HashMap::new(),
+            parked: HashMap::new(),
+            left: Default::default(),
+            retry: HashMap::new(),
+            servers_checked: None,
+            rejoin: None,
+            page: None,
+            pics: Default::default(),
+            pic_job: None,
+            look_draft: None,
+            picker: None,
+            maker: None,
+            friend: Default::default(),
+            told_contact: None,
+            chimed: Instant::now(),
+            nets: Default::default(),
+            away: None,
+            in_away: false,
+            want_call: false,
+            ctx: cc.egui_ctx.clone(),
             watching: BTreeSet::new(),
             decoder_attempts: HashMap::new(),
             thumbs: HashMap::new(),
@@ -459,8 +540,15 @@ impl HearthApp {
             image_viewer: None,
             share: None,
             show_golive: false,
+            show_test_stream: std::env::var_os("HEARTH_TEST_STREAM_WINDOW").is_some(),
+            clip_grab: None,
+            test_stream_error: None,
+            watch_test: false,
             draft,
             my_call: None,
+            joined_at: Instant::now(),
+            test_done: BTreeSet::new(),
+            test_release: Vec::new(),
             muted: false,
             deafened: false,
             picking: None,
@@ -468,7 +556,14 @@ impl HearthApp {
             sidebar_dirty: false,
             sounds: HashMap::new(),
             picking_sounds: None,
-            new_sounds: Vec::new(),
+            opening: Vec::new(),
+            crop: None,
+            grab: None,
+            sound_link: String::new(),
+            grab_error: None,
+            test_customize: false,
+            test_guests: false,
+            guests_win: None,
             test_play: None,
             pending_sound: None,
             board_open: None,
@@ -483,7 +578,7 @@ impl HearthApp {
             toasts: Vec::new(),
             upload_progress: 0.0,
             show_settings: false,
-            settings_tab: SettingsTab::Profile,
+            settings_tab: SettingsTab::Account,
             account_input: String::new(),
             show_account: false,
             audio_test: None,
@@ -527,9 +622,22 @@ impl HearthApp {
             online_checked: None,
             online_checking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             offline_dismissed: false,
+            setup: None,
+            setup_undecided,
         };
+        std::thread::spawn(crate::pictures::clear_old);
+        // Test hook: private messages on another port, or an address given by hand.
+        let port = std::env::var("HEARTH_DM_PORT").ok().and_then(|p| p.parse().ok());
+        let port = port.or((app.screenshot.is_none()).then_some(crate::dm::PORT));
+        crate::dm::start(app.settings.profile.clone(), &app.settings.device, port, &cc.egui_ctx);
+        if let Ok(a) = std::env::var("HEARTH_DM_ADDR") {
+            crate::dm::set_addrs(vec![a]);
+        }
         if let Some(addr) = connect {
-            app.connect(&cc.egui_ctx, addr, String::new());
+            match crate::mesh::decode_invite(&addr).filter(|i| i.s.is_some()) {
+                Some(inv) => app.accept_invite(&cc.egui_ctx, inv),
+                None => app.connect(&cc.egui_ctx, addr, String::new()),
+            }
         }
         // Test hooks for checking windows in pictures.
         match std::env::var("HEARTH_OPEN").as_deref() {
@@ -543,8 +651,17 @@ impl HearthApp {
                 app.pending_join_call = true;
                 app.muted = std::env::var_os("HEARTH_TEST_MUTE").is_some();
             }
+            Ok("customize") => app.test_customize = true,
+            Ok("guests") => app.test_guests = true,
+            Ok("profile") => app.open_profile(),
+            Ok("messages") => app.page = Some(profile::Page::Messages),
+            Ok("appearance") => {
+                app.show_settings = true;
+                app.settings_tab = SettingsTab::Appearance;
+            }
             Ok("server") => app.server_draft = Some(ServerDraft::default()),
             Ok("network") => app.show_network = true,
+            Ok("setup") => app.open_setup(false),
             Ok("invite") => app.invite = Some((0, Arc::new(std::sync::Mutex::new(None)))),
             Ok("soundboard") => {
                 app.show_settings = true;
@@ -560,7 +677,7 @@ impl HearthApp {
         if app.screenshot.is_some() {
             if let Ok(c) = std::env::var("HEARTH_TEST_CODE") {
                 app.join_code = if c == "sample" {
-                    crate::mesh::encode_invite(&crate::mesh::Invite { n: "Movie night".into(), a: "100.64.0.5:7777".into(), k: Some("tskey-auth-example".into()), p: None })
+                    crate::mesh::encode_invite(&crate::mesh::Invite { n: "Movie night".into(), a: "100.64.0.5:7777".into(), k: Some("tskey-auth-example".into()), p: None, ..Default::default() })
                 } else {
                     c
                 };
@@ -569,6 +686,10 @@ impl HearthApp {
             if let Ok(list) = std::env::var("HEARTH_TEST_ADD_SOUNDS") {
                 let files = list.split(',').filter(|f| !f.is_empty()).map(PathBuf::from).collect();
                 app.add_sounds(&cc.egui_ctx, files);
+            }
+            if let Ok(link) = std::env::var("HEARTH_TEST_LINK") {
+                app.sound_link = link;
+                app.grab_sound(&cc.egui_ctx);
             }
         }
         app
@@ -579,26 +700,39 @@ impl HearthApp {
     }
 
     fn connect(&mut self, ctx: &egui::Context, addr: String, password: String) {
-        self.disconnect();
         if addr.trim().is_empty() {
+            self.disconnect();
             self.toast("Type the host's address first.");
             return;
         }
-        self.client = Some(Client::connect(
-            &addr,
-            self.settings.profile.clone(),
-            &password,
-            &self.settings.account,
-            &self.settings.device,
-            ctx.clone(),
-        ));
-        self.join_password = password;
-        self.view = MainView::Text;
+        let addr = addr.trim().to_string();
+        self.page = None;
+        self.left.remove(&addr);
+        self.retry.remove(&addr);
+        if self.client.as_ref().is_some_and(|c| c.addr == addr && c.status() == ConnStatus::Connected) {
+            return;
+        }
+        if self.away.is_some() && self.call_addr().as_deref() == Some(addr.as_str()) {
+            self.return_to_call();
+            return;
+        }
+        // A call here carries on in the background, and the server stays connected.
+        self.go_elsewhere();
+        self.show_server(ctx, &addr, password);
+    }
+
+    /// A new connection to a server.
+    fn new_client(&self, ctx: &egui::Context, addr: &str, password: &str) -> Client {
+        let door = self.settings.doors.get(addr).cloned();
+        Client::connect(addr, door, self.settings.profile.clone(), password, &self.settings.account, &self.settings.device, ctx.clone())
     }
 
     fn disconnect(&mut self) {
-        if let Some(s) = self.share.take() {
-            s.stop();
+        // The share belongs to the server the call is on.
+        if self.away.is_none() {
+            if let Some(s) = self.share.take() {
+                s.stop();
+            }
         }
         if let Some(c) = self.client.take() {
             c.disconnect();
@@ -607,12 +741,21 @@ impl HearthApp {
         self.thumbs.clear();
         self.fulls.clear();
         self.my_call = None;
-        self.theater = false;
+        self.leave_full_screen();
         self.focus_stream = None;
+        self.pops.clear();
+        self.zooms.clear();
+        self.test_person = None;
+        self.close_server_windows();
+    }
+
+    /// Windows that belong to the server on screen.
+    fn close_server_windows(&mut self) {
         self.image_viewer = None;
         self.member_popup = None;
         self.server_draft = None;
-        self.test_person = None;
+        self.guests_win = None;
+        self.board_open = None;
     }
 
     /// Volume key for a member: their account, or their name for people without one.
@@ -662,7 +805,7 @@ impl HearthApp {
             }
             None => {
                 painter.circle_filled(c, r, profile_color(p));
-                painter.text(c, Align2::CENTER_CENTER, initials(&p.name), FontId::proportional(size * 0.38), Color32::WHITE);
+                painter.text(c, Align2::CENTER_CENTER, initials(&p.name), emoji::people(size * 0.38), Color32::WHITE);
             }
         }
     }
@@ -687,7 +830,9 @@ impl HearthApp {
     fn upkeep(&mut self, ctx: &egui::Context) {
         if self.host_checked.elapsed() > Duration::from_secs(2) {
             self.host_checked = Instant::now();
+            let t = Instant::now();
             self.host_status = self.settings.hosted.iter().map(hosting::status).collect();
+            media::trace('h', t.elapsed().as_micros() as u64);
         }
         if self.client.is_none() && self.running_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(5)) {
             self.running_checked = Some(Instant::now());
@@ -706,11 +851,28 @@ impl HearthApp {
         if *self.online.lock().unwrap() == Some(true) {
             self.offline_dismissed = false;
         }
-        if self.mesh_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(10)) {
+        // Look more often while someone is waiting for it to change.
+        let every = if self.setup.is_some() || self.setup_undecided { 2 } else { 10 };
+        if self.mesh_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(every)) {
+            let first = self.mesh_checked.is_none();
             self.mesh_checked = Some(Instant::now());
-            let (cell, ctx2) = (self.mesh.clone(), ctx.clone());
+            let (cell, nets, ctx2) = (self.mesh.clone(), self.nets.clone(), ctx.clone());
+            let app_ip = self.tailnet.lock().unwrap().as_ref().filter(|t| t.connected()).and_then(|t| t.ipv4.clone());
             std::thread::spawn(move || {
-                *cell.lock().unwrap() = Some(crate::mesh::status());
+                // Set up before: start it again after a reboot. (Servers do this for hosts, but
+                // people who only join friends have nothing else to start it.)
+                if first {
+                    crate::mesh::start_all();
+                }
+                let (all, mut addrs) = crate::mesh::look_around();
+                let own = all.iter().find(|n| n.0 == crate::mesh::OWN).map(|n| n.1.clone());
+                *cell.lock().unwrap() = Some(own.unwrap_or_else(crate::mesh::status));
+                *nets.lock().unwrap() = all;
+                // The Tailscale app of this computer is a way in too.
+                addrs.extend(app_ip.map(|ip| format!("{ip}:{}", crate::dm::PORT)));
+                if std::env::var_os("HEARTH_DM_ADDR").is_none() {
+                    crate::dm::set_addrs(addrs);
+                }
                 ctx2.request_repaint();
             });
         }
@@ -720,9 +882,13 @@ impl HearthApp {
                 self.settings.remember_server(&name, &addr, &pw);
                 self.join_addr = addr.clone();
                 self.mesh_checked = None;
+                self.close_setup();
                 self.connect(ctx, addr, pw);
             }
-            Some(Err(e)) => self.toast(e),
+            Some(Err(e)) => match &mut self.setup {
+                Some(s) => s.join_error = Some(e),
+                None => self.toast(e),
+            },
             None => {}
         }
         if self.tailnet_checked.map_or(true, |t| t.elapsed() > Duration::from_secs(15)) {
@@ -819,6 +985,15 @@ impl HearthApp {
                 }
             }
         }
+        self.screen_upkeep(ctx);
+        self.session_upkeep(ctx);
+        self.away_upkeep(ctx);
+        self.parked_upkeep(ctx);
+        self.pics_upkeep(ctx);
+    }
+
+    /// Calls, sound and streams of one server: the one on screen, or the one put aside.
+    fn session_upkeep(&mut self, ctx: &egui::Context) {
         let Some(client) = self.client.clone() else { return };
         if client.status() != ConnStatus::Connected {
             return;
@@ -829,18 +1004,18 @@ impl HearthApp {
         };
         // Follow the host's view of my call (e.g. when a channel is deleted).
         if let Some(m) = members.get(&me) {
-            if self.my_call.is_some() && m.call.is_none() && !self.pending_join_call {
+            if self.my_call.is_some() && m.call.is_none() && (self.in_away || !self.pending_join_call) && self.joined_at.elapsed() > Duration::from_secs(3) {
                 self.my_call = None;
             }
         }
-        if self.pending_join_call {
+        if self.pending_join_call && !self.in_away {
             self.pending_join_call = false;
             let ch = client.shared.lock().unwrap().channels.iter().find(|c| c.kind == ChannelKind::Voice).map(|c| c.id);
             if let Some(ch) = ch {
                 self.join_call(&client, ch);
             }
         }
-        if self.auto_watch {
+        if self.auto_watch && !self.in_away {
             for m in members.values() {
                 if m.stream.is_some() && m.id != me && self.watching.insert(m.id) {
                     client.send(&C2S::Watch { user: m.id });
@@ -848,7 +1023,8 @@ impl HearthApp {
                 }
             }
         }
-        self.notifications(ctx, &client, &members);
+        let on_screen = !self.in_away && self.page.is_none();
+        self.notifications(ctx, &client, &members, on_screen);
 
         // Sound runs while in a call or while watching a stream that has sound.
         let in_call = self.my_call.is_some();
@@ -907,10 +1083,13 @@ impl HearthApp {
             self.watching.remove(&u);
             if self.focus_stream == Some(u) {
                 self.focus_stream = None;
-                self.theater = false;
+                if !self.in_away {
+                    self.leave_full_screen();
+                }
             }
+            self.zooms.remove(&u);
         }
-        let live_preview = self.settings.show_preview && self.share.as_ref().map_or(false, |s| s.phase() == SharePhase::Live);
+        let live_preview = !(self.away.is_some() && !self.in_away) && self.settings.show_preview && self.share.as_ref().map_or(false, |s| s.phase() == SharePhase::Live);
         if live_preview {
             if let Some(info) = self.share.as_ref().and_then(|s| s.status.lock().unwrap().info.clone()) {
                 wanted.push((me, info));
@@ -932,7 +1111,7 @@ impl HearthApp {
             };
             if needs_new {
                 let attempt = *self.decoder_attempts.get(&u).unwrap_or(&0);
-                if attempt > 3 {
+                if attempt > 5 {
                     continue;
                 }
                 video.remove(&u);
@@ -944,10 +1123,12 @@ impl HearthApp {
                 }
             }
         }
+        drop(video);
+        self.pops_upkeep(ctx);
     }
 
     /// Desktop notifications and a chime for new messages, as chosen in the settings.
-    fn notifications(&mut self, ctx: &egui::Context, client: &Client, members: &std::collections::BTreeMap<u32, Member>) {
+    fn notifications(&mut self, ctx: &egui::Context, client: &Client, members: &std::collections::BTreeMap<u32, Member>, on_screen: bool) {
         let (incoming, current, server) = {
             let mut s = client.shared.lock().unwrap();
             (std::mem::take(&mut s.incoming), s.current_channel, s.server_name.clone())
@@ -958,6 +1139,8 @@ impl HearthApp {
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
         let me = self.settings.profile.name.to_lowercase();
         let viewing = match self.view {
+            // Not on screen at all.
+            _ if !on_screen => u32::MAX,
             MainView::Call(id) => id,
             MainView::Text => current,
             MainView::Stage => u32::MAX,
@@ -965,7 +1148,7 @@ impl HearthApp {
         let mut chimed = false;
         for m in incoming {
             let mention = !me.is_empty() && m.text.to_lowercase().contains(&format!("@{me}"));
-            if self.settings.notify == NotifyMode::Mentions && !mention {
+            if self.settings.notify == NotifyMode::Mentions && !mention && !client.is_dm() {
                 continue;
             }
             if focused && m.channel == viewing {
@@ -982,7 +1165,7 @@ impl HearthApp {
                     m.text.chars().take(140).collect()
                 };
                 let who = members.get(&m.author).map(|x| x.name().to_string()).unwrap_or(m.author_name.clone());
-                desktop_notify(format!("{who} · {server}"), body);
+                desktop_notify(if client.is_dm() { who } else { format!("{who} · {server}") }, body);
             }
         }
     }
@@ -1102,7 +1285,10 @@ impl HearthApp {
     }
 
     fn join_call(&mut self, client: &Client, channel: u32) {
+        // One call at a time: joining this one leaves the one on the other server.
+        self.end_away();
         self.my_call = Some(channel);
+        self.joined_at = Instant::now();
         client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
         client.send(&C2S::JoinCall { channel });
         self.view = MainView::Call(channel);
@@ -1161,6 +1347,14 @@ impl HearthApp {
     }
 
     fn watch(&mut self, user: u32) {
+        // Already in its own window: bring that to the front.
+        if self.pops.contains_key(&user) {
+            if let Some(c) = &self.client {
+                let id = egui::ViewportId::from_hash_of(("stream", &c.addr, user));
+                self.ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+            }
+            return;
+        }
         if let Some(c) = &self.client {
             if self.watching.insert(user) {
                 self.decoder_attempts.remove(&user);
@@ -1177,14 +1371,23 @@ impl HearthApp {
             c.video.lock().unwrap().remove(&user);
         }
         self.watching.remove(&user);
+        self.zooms.remove(&user);
         if self.focus_stream == Some(user) {
             self.focus_stream = None;
-            self.theater = false;
+            if !self.in_away {
+                self.leave_full_screen();
+            }
         }
     }
 
     fn toasts(&mut self, ctx: &egui::Context) {
         if let Some(c) = &self.client {
+            let mut s = c.shared.lock().unwrap();
+            while let Some((t, at)) = s.notices.pop_front() {
+                self.toasts.push(Toast { text: t, at });
+            }
+        }
+        if let Some(c) = self.away.as_ref().and(self.call_client()) {
             let mut s = c.shared.lock().unwrap();
             while let Some((t, at)) = s.notices.pop_front() {
                 self.toasts.push(Toast { text: t, at });
@@ -1201,8 +1404,8 @@ impl HearthApp {
             .show(ctx, |ui| {
                 for t in &self.toasts {
                     Frame::new()
-                        .fill(C_CARD)
-                        .stroke(Stroke::new(1.0, C_ACCENT_DARK))
+                        .fill(c_card())
+                        .stroke(Stroke::new(1.0, c_accent_dark()))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(12, 8))
                         .show(ui, |ui| {
@@ -1212,6 +1415,38 @@ impl HearthApp {
                     ui.add_space(6.0);
                 }
             });
+    }
+
+    /// Test hooks: open a private conversation with someone on the server on screen
+    /// (HEARTH_TEST_DM=FRAME:NAME), and write messages (HEARTH_TEST_SAY=FRAME:TEXT|FRAME:TEXT…).
+    fn test_talk(&mut self) {
+        if self.screenshot.is_none() {
+            return;
+        }
+        let Some(c) = self.client.clone().filter(|c| c.status() == ConnStatus::Connected) else { return };
+        if std::mem::take(&mut self.test_customize) {
+            self.open_customize();
+        }
+        if std::mem::take(&mut self.test_guests) {
+            self.open_guests(false);
+        }
+        let due = |l: &str| l.split_once(':').and_then(|(f, t)| Some((f.parse::<u32>().ok()?, t.to_string())));
+        if let Some((f, name)) = std::env::var("HEARTH_TEST_DM").ok().and_then(|l| due(&l)) {
+            if self.frames == f {
+                let m = c.shared.lock().unwrap().members.values().find(|m| m.name() == name).cloned();
+                match m.as_ref().and_then(crate::dm::open_with) {
+                    Some(id) => self.open_chat(&id),
+                    None => eprintln!("test: nobody called {name} to message"),
+                }
+            }
+        }
+        for (f, text) in std::env::var("HEARTH_TEST_SAY").unwrap_or_default().split('|').filter_map(due) {
+            if self.frames == f {
+                let ch = c.shared.lock().unwrap().current_channel;
+                let (text, emojis) = self.with_emojis(&text);
+                c.send(&C2S::Send { channel: ch, text, emojis, sticker: None });
+            }
+        }
     }
 
     fn screenshot_upkeep(&mut self, ctx: &egui::Context) {
@@ -1277,8 +1512,10 @@ impl eframe::App for HearthApp {
             }
         }
         self.upkeep(&ctx);
+        self.setup_upkeep(&ctx);
         self.soundboard_upkeep(&ctx);
         self.update_upkeep(&ctx);
+        self.test_talk();
         if let Some((f, i)) = self.test_play {
             if self.frames >= f {
                 self.test_play = None;
@@ -1288,27 +1525,51 @@ impl eframe::App for HearthApp {
             }
         }
 
+        Theme::from_look(&self.server_look()).apply(&ctx);
         let status = self.client.as_ref().map(|c| c.status());
-        let full = self.theater && self.view == MainView::Stage;
+        let full = self.theater && self.view == MainView::Stage && self.page.is_none();
+        let setting_up = status.is_none() && (self.setup_is_page() || self.setup_undecided);
         if !full {
             self.update_bar(ui);
+        }
+        if !full && !setting_up {
             egui::Panel::left("rail")
                 .exact_size(72.0)
                 .resizable(false)
-                .frame(Frame::new().fill(C_RAIL).inner_margin(Margin::symmetric(0, 10)))
+                .frame(Frame::new().fill(c_rail()).inner_margin(Margin::symmetric(0, 10)))
                 .show(ui, |ui| self.rail(ui));
+            self.call_bar(ui);
         }
         match status {
+            _ if self.page.is_some() && !setting_up => self.page_view(ui),
             None => {
-                egui::CentralPanel::default().frame(Frame::new().fill(C_MAIN)).show(ui, |ui| self.home(ui));
+                egui::CentralPanel::default().frame(Frame::new().fill(c_main())).show(ui, |ui| {
+                    if self.setup_is_page() {
+                        self.setup_page(ui)
+                    } else if self.setup_undecided {
+                        self.setup_waiting(ui)
+                    } else {
+                        self.home(ui)
+                    }
+                });
             }
             Some(ConnStatus::Connected) => self.server_view(ui, full),
             Some(s) => self.connection_screen(ui, s),
         }
-        self.golive_window(&ctx);
+        self.on_call_server(|s| s.golive_window(&ctx));
+        if self.test_person.is_some() {
+            self.test_stream_window(&ctx);
+        } else {
+            self.on_call_server(|s| s.test_stream_window(&ctx));
+        }
         self.settings_window(&ctx);
+        self.crop_window(&ctx);
         self.server_settings_window(&ctx);
         self.member_window(&ctx);
+        self.guests_window(&ctx);
+        self.picker_window(&ctx);
+        self.maker_window(&ctx);
+        self.ringing(&ctx);
         self.host_edit_window(&ctx);
         self.host_remove_window(&ctx);
         self.invite_window(&ctx);
@@ -1319,30 +1580,53 @@ impl eframe::App for HearthApp {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        // Test hook: drag the channel list's edge from x=A to x=B (HEARTH_TEST_DRAG=A:B).
+        // Test hook: drag from x=A to x=B (HEARTH_TEST_DRAG=A:B[:Y[:F]], at height Y from frame F on;
+        // without them, the channel list's edge).
         if self.screenshot.is_none() {
             return;
         }
-        // Test hook: click at X:Y on frame F (HEARTH_TEST_CLICK=F:X:Y, several separated by ",").
+        // Test hook: click at X:Y on frame F (HEARTH_TEST_CLICK=F:X:Y, several separated by ","), or
+        // turn the wheel there (F:X:Y:AMOUNT). A "w" in front: in a stream's own window ("c": close it).
+        let root = raw.viewport_id == egui::ViewportId::ROOT;
+        for e in std::mem::take(&mut self.test_release) {
+            if e.0 == root {
+                raw.events.push(e.1);
+            } else {
+                self.test_release.push(e);
+            }
+        }
         if let Ok(list) = std::env::var("HEARTH_TEST_CLICK") {
-            for c in list.split(',') {
-                let v: Vec<f32> = c.split(':').filter_map(|x| x.parse().ok()).collect();
-                if let [f, x, y] = v[..] {
-                    let p = egui::pos2(x, y);
-                    if self.frames == f as u32 {
-                        raw.events.push(egui::Event::PointerMoved(p));
-                        raw.events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
-                    } else if self.frames == f as u32 + 2 {
-                        raw.events.push(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+            for (n, c) in list.split(',').enumerate() {
+                let window = c.starts_with(['w', 'c']);
+                let v: Vec<f32> = c.trim_start_matches(['w', 'c']).split(':').filter_map(|x| x.parse().ok()).collect();
+                if v.len() < 3 || window == root || self.frames < v[0] as u32 || !self.test_done.insert(n) {
+                    continue;
+                }
+                if c.starts_with('c') {
+                    if let Some(w) = raw.viewports.get_mut(&raw.viewport_id) {
+                        w.events.push(egui::ViewportEvent::Close);
                     }
+                    continue;
+                }
+                let pos = egui::pos2(v[1], v[2]);
+                raw.events.push(egui::Event::PointerMoved(pos));
+                if let Some(a) = v.get(3) {
+                    raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, *a), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Trackpad, modifiers: Default::default() });
+                } else {
+                    let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    raw.events.push(ev(true));
+                    self.test_release.push((root, ev(false)));
                 }
             }
         }
-        let Some((a, b)) = std::env::var("HEARTH_TEST_DRAG").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) else {
+        if !root {
             return;
-        };
-        let y = 400.0;
-        let f = self.frames;
+        }
+        let drag: Vec<f32> = std::env::var("HEARTH_TEST_DRAG").unwrap_or_default().split(':').filter_map(|x| x.parse().ok()).collect();
+        let [a, b, ..] = drag[..] else { return };
+        let y = drag.get(2).copied().unwrap_or(400.0);
+        let from = drag.get(3).map_or(30, |f| *f as u32);
+        let f = (self.frames + 30).saturating_sub(from);
         let ev = match f {
             30 => vec![egui::Event::PointerMoved(egui::pos2(a, y))],
             32 => vec![egui::Event::PointerButton { pos: egui::pos2(a, y), button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }],
@@ -1356,6 +1640,10 @@ impl eframe::App for HearthApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         crate::dnd::stop();
         self.settings.save();
+        self.end_away();
         self.disconnect();
+        for c in self.every_client() {
+            c.disconnect();
+        }
     }
 }

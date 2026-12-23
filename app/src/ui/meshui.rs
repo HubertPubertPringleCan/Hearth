@@ -23,7 +23,7 @@ impl HearthApp {
         });
     }
 
-    fn mesh_turn_on(&mut self, ctx: &egui::Context, sign_in: bool) {
+    pub(super) fn mesh_turn_on(&mut self, ctx: &egui::Context, sign_in: bool) {
         let device = self.settings.device.clone();
         let ports: Vec<u16> = self
             .settings
@@ -46,6 +46,10 @@ impl HearthApp {
 
     /// Use a friend's invite code: set up the network part, join, then open the server.
     pub(super) fn accept_invite(&mut self, ctx: &egui::Context, inv: crate::mesh::Invite) {
+        if let Some(key) = inv.s.clone() {
+            self.accept_door_code(ctx, inv, key);
+            return;
+        }
         let (device, cell, ctx2, progress, busy) =
             (self.settings.device.clone(), self.pending_join.clone(), ctx.clone(), self.mesh_progress.clone(), self.mesh_busy.clone());
         if busy.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -60,6 +64,33 @@ impl HearthApp {
             busy.store(false, std::sync::atomic::Ordering::Relaxed);
             ctx2.request_repaint();
         });
+    }
+
+    /// Join a server by its key (see `door`): no private network needed. A code from a server
+    /// that's known already only updates where it is.
+    fn accept_door_code(&mut self, ctx: &egui::Context, inv: crate::mesh::Invite, key: String) {
+        let good = |a: &String| crate::guests::clean_address(a).is_some_and(|a| !a.is_empty());
+        if crate::door::unhex::<32>(&key).is_none() || !good(&inv.a) {
+            self.toast("That server code isn't complete. Copy the whole code your friend sent.");
+            return;
+        }
+        let known = self.settings.doors.iter().find(|(a, d)| d.key == key && self.settings.saved.iter().any(|s| s.addr == **a)).map(|(a, _)| a.clone());
+        let addr = known.unwrap_or_else(|| inv.a.clone());
+        let mut addrs = vec![inv.a];
+        addrs.extend(inv.o.into_iter().filter(good).take(12));
+        // Connected the old way until now, or to the server's old address: begin anew.
+        if let Some(c) = self.parked.remove(&addr).and_then(|a| a.into_client()) {
+            c.disconnect();
+        }
+        if self.client.as_ref().is_some_and(|c| c.addr == addr) {
+            self.disconnect();
+        }
+        self.settings.doors.insert(addr.clone(), crate::settings::Door { key, pass: inv.t, addrs });
+        self.settings.remember_server(&inv.n, &addr, "");
+        self.join_addr = addr.clone();
+        self.join_code.clear();
+        self.close_setup();
+        self.connect(ctx, addr, String::new());
     }
 
     pub(super) fn open_invite(&mut self, ctx: &egui::Context, idx: usize) {
@@ -94,10 +125,10 @@ impl HearthApp {
                 ui.label(RichText::new("🔒  Hearth network").size(20.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (text, color) = match &st {
-                        None => ("Checking…", C_MUTED),
+                        None => ("Checking…", c_muted()),
                         Some(s) if s.connected() => ("On", C_GREEN),
-                        Some(s) if s.running && s.state == "NeedsLogin" => ("Ready to join invites", C_ACCENT),
-                        Some(_) => ("Off", C_MUTED),
+                        Some(s) if s.running && s.state == "NeedsLogin" => ("Ready to join invites", c_accent()),
+                        Some(_) => ("Off", c_muted()),
                     };
                     ui.label(RichText::new(text).color(color).strong());
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -109,19 +140,19 @@ impl HearthApp {
                     "Tailscale's encrypted private network, built into Hearth: no extra app, no router setup, nothing open to the internet, \
                      and VPNs like Mullvad don't get in the way. Hosts sign in once; friends just paste a server code.",
                 )
-                .color(C_MUTED),
+                .color(c_muted()),
             );
             ui.add_space(6.0);
             match &st {
                 Some(s) if s.connected() => {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("This computer:").color(C_MUTED));
+                        ui.label(RichText::new("This computer:").color(c_muted()));
                         ui.label(RichText::new(s.ip.clone().unwrap_or_default()).monospace());
                         if let Some(n) = &s.network {
-                            ui.label(RichText::new(format!("· network of {n}")).size(12.0).color(C_MUTED));
+                            ui.label(RichText::new(format!("· network of {n}")).size(12.0).color(c_muted()));
                         }
                         let online = s.peers.iter().filter(|p| p.online).count();
-                        ui.label(RichText::new(format!("· {online} other computers online")).size(12.0).color(C_MUTED));
+                        ui.label(RichText::new(format!("· {online} other computers online")).size(12.0).color(c_muted()));
                     });
                     ui.label(RichText::new("Press 🔗 Invite on one of your servers below and send the code to a friend.").size(12.5));
                     ui.horizontal(|ui| {
@@ -141,14 +172,30 @@ impl HearthApp {
                         if ui.add_enabled(!busy && st.is_some(), accent_button("Turn on and sign in")).on_hover_text("For hosting servers for friends").clicked() {
                             self.mesh_turn_on(ctx, true);
                         }
-                        ui.label(RichText::new("Only joining? Just paste a server code into Join a server: Hearth sets this up by itself.").size(12.0).color(C_MUTED));
+                        ui.label(RichText::new("Only joining? Just paste a server code into Join a server: Hearth sets this up by itself.").size(12.0).color(c_muted()));
+                    });
+                }
+            }
+            let joined: Vec<_> = self.nets.lock().unwrap().iter().filter(|n| n.0 != crate::mesh::OWN && n.1.state != "NeedsLogin").cloned().collect();
+            if !joined.is_empty() {
+                ui.add_space(8.0);
+                section_label(ui, "FRIENDS' NETWORKS (ALL ON AT THE SAME TIME)");
+                for (net, s) in joined {
+                    ui.horizontal(|ui| {
+                        let on = s.connected();
+                        dot_label(ui, RichText::new(s.network.clone().unwrap_or_else(|| "A friend's network".into())), if on { C_GREEN } else { c_muted() });
+                        let n = s.peers.iter().filter(|p| p.online).count();
+                        ui.label(RichText::new(if on { format!("{} · {n} online", s.ip.clone().unwrap_or_default()) } else { "Not connected".into() }).size(12.0).color(c_muted()));
+                        if ui.add_enabled(!busy, egui::Button::new("Leave").small()).on_hover_text("You'd need a new code to come back").clicked() {
+                            self.mesh_action(ctx, move |_| crate::mesh::leave(net));
+                        }
                     });
                 }
             }
             if let Some(p) = &progress {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new(p).color(C_ACCENT));
+                    ui.label(RichText::new(p).color(c_accent()));
                 });
             }
             match &msg {
@@ -206,7 +253,7 @@ impl HearthApp {
                     if let Some(p) = &progress {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new(p).color(C_ACCENT));
+                            ui.label(RichText::new(p).color(c_accent()));
                         });
                     }
                     if let Some(Err(e)) = self.mesh_msg.lock().unwrap().clone() {
@@ -227,7 +274,7 @@ impl HearthApp {
                     }
                     Some(Ok(code)) => {
                         ui.label(RichText::new("Send this server code to your friend. They paste it into Server Code under Join a server in Hearth and press Join.").strong());
-                        Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                        Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 qr_code(ui, code, 120.0);
                                 ui.vertical(|ui| {
@@ -248,13 +295,13 @@ impl HearthApp {
                                     "Contains your reusable join key: anyone with this code can join your network. They don't need a Tailscale account or app."
                                 })
                                 .size(11.5)
-                                .color(C_MUTED),
+                                .color(c_muted()),
                             );
                         } else {
                             ui.label(
                                 RichText::new("This code has no join key yet, so it only works for friends already on your network. Do the one-time setup below to let anyone join with just the code.")
                                     .size(11.5)
-                                    .color(C_ACCENT),
+                                    .color(c_accent()),
                             );
                         }
                     }
@@ -273,7 +320,7 @@ impl HearthApp {
                                  (Hearth then makes a single-use key per invite) or \"Generate auth key\" with Reusable on, then paste it here. Kept only on this computer.",
                             )
                             .size(11.5)
-                            .color(C_MUTED),
+                            .color(c_muted()),
                         );
                         ui.horizontal(|ui| {
                             if ui.button("Open the key page").clicked() {

@@ -25,7 +25,7 @@ impl HearthApp {
                     "Friends reach your servers through an encrypted private network (Tailscale, WireGuard underneath) instead of an \
                      open port on the internet. Sign in, add each other, and Hearth finds everyone's servers.",
                 )
-                .color(C_MUTED),
+                .color(c_muted()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -36,7 +36,7 @@ impl HearthApp {
                         ui.label(
                             RichText::new(format!("· {} of {} devices online · {} friend servers found", s.devices_online, s.devices, n))
                                 .size(12.0)
-                                .color(C_MUTED),
+                                .color(c_muted()),
                         );
                     }
                     Some(s) if s.installed && s.service_running && !busy => {
@@ -68,7 +68,7 @@ impl HearthApp {
             if !compact && running {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Checking the connection…").color(C_MUTED));
+                    ui.label(RichText::new("Checking the connection…").color(c_muted()));
                 });
             }
             return;
@@ -104,7 +104,7 @@ impl HearthApp {
                              Your computer asks for your password once.",
                         )
                         .size(11.5)
-                        .color(C_MUTED),
+                        .color(c_muted()),
                     );
                 }
                 ui.horizontal(|ui| {
@@ -130,7 +130,7 @@ impl HearthApp {
                     ui.label(
                         RichText::new("Turn that VPN off for a moment, or allow Tailscale in its settings (often called split tunneling or local network access).")
                             .size(11.5)
-                            .color(C_MUTED),
+                            .color(c_muted()),
                     );
                 }
             });
@@ -160,17 +160,17 @@ impl HearthApp {
                     if let Some(p) = &progress {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(RichText::new(p).color(C_ACCENT));
+                            ui.label(RichText::new(p).color(c_accent()));
                         });
                     }
                     match &msg {
                         Some(Err(e)) if e == "PERMISSION" => {
-                            Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                            Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                                 ui.label(RichText::new("Hearth needs permission to control Tailscale (asked once).").strong());
                                 ui.label(
                                     RichText::new("Your computer will ask for your password. After that, signing in and other changes work from here.")
                                         .size(12.0)
-                                        .color(C_MUTED),
+                                        .color(c_muted()),
                                 );
                                 if ui.add(accent_button("Allow")).clicked() {
                                     self.tailnet_action(ctx, crate::tailnet::grant_permission);
@@ -211,7 +211,7 @@ impl HearthApp {
                 ui.label(
                     RichText::new("Linux: run the install command from the download page (or install \"tailscale\" from your software store). Windows and Mac: run the installer. Then come back and press Check again.")
                         .size(12.0)
-                        .color(C_MUTED),
+                        .color(c_muted()),
                 );
                 ui.horizontal(|ui| {
                     if ui.add(accent_button("Download Tailscale")).clicked() {
@@ -252,13 +252,13 @@ impl HearthApp {
             }
             Some(s) => {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Signed in to").color(C_MUTED));
+                    ui.label(RichText::new("Signed in to").color(c_muted()));
                     ui.label(RichText::new(s.account.clone().unwrap_or_else(|| "your private network".into())).strong());
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("This computer:").color(C_MUTED));
+                    ui.label(RichText::new("This computer:").color(c_muted()));
                     ui.label(RichText::new(s.dns_name.clone().unwrap_or_default()).monospace());
-                    ui.label(RichText::new(format!("({})", s.ipv4.clone().unwrap_or_default())).monospace().color(C_MUTED));
+                    ui.label(RichText::new(format!("({})", s.ipv4.clone().unwrap_or_default())).monospace().color(c_muted()));
                 });
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(!busy, egui::Button::new("Pause on this computer")).clicked() {
@@ -296,7 +296,7 @@ impl HearthApp {
                          your network then doesn't depend on Tailscale's company at all.",
                     )
                     .size(11.5)
-                    .color(C_MUTED),
+                    .color(c_muted()),
                 );
                 ui.horizontal(|ui| {
                     if ui
@@ -328,13 +328,13 @@ impl HearthApp {
         });
         match found {
             None => {
-                ui.label(RichText::new("Looking…").color(C_MUTED));
+                ui.label(RichText::new("Looking…").color(c_muted()));
             }
             Some(list) if list.is_empty() => {
                 ui.label(
                     RichText::new("No servers found on the other devices yet. Once a friend shares their computer with you (or you add each other below), their running servers show up here.")
                         .size(12.0)
-                        .color(C_MUTED),
+                        .color(c_muted()),
                 );
             }
             Some(list) => {
@@ -342,15 +342,15 @@ impl HearthApp {
                 for f in &list {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), C_INPUT);
-                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&f.name), FontId::proportional(12.0), C_TEXT);
+                        ui.painter().rect_filled(rect, CornerRadius::same(8), c_input());
+                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&f.name), FontId::proportional(12.0), c_text());
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&f.name).strong());
                             let who = if f.mine { "your device".to_string() } else if f.owner.is_empty() { "a friend".into() } else { f.owner.clone() };
                             ui.label(
                                 RichText::new(format!("on {} ({}) · {} online{}", f.device, who, f.members, if f.password { " · password" } else { "" }))
                                     .size(11.5)
-                                    .color(C_MUTED),
+                                    .color(c_muted()),
                             );
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -377,7 +377,7 @@ impl HearthApp {
                  they open it, accept, and your servers appear in their Hearth. They can do the same for you.",
             )
             .size(12.0)
-            .color(C_MUTED),
+            .color(c_muted()),
         );
         ui.add_space(4.0);
         ui.label(RichText::new("Invite a friend to this computer").strong());
@@ -396,7 +396,7 @@ impl HearthApp {
         ui.label(
             RichText::new("Made once on Tailscale's key page (\"Generate access token\"). Hearth only uses it to make invite links, and keeps it on this computer.")
                 .size(11.0)
-                .color(C_MUTED),
+                .color(c_muted()),
         );
         let link = self.invite_link.lock().unwrap().clone();
         let busy = self.net_busy.load(std::sync::atomic::Ordering::Relaxed);
@@ -415,7 +415,7 @@ impl HearthApp {
             }
         });
         if let Some(l) = &link {
-            Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     qr_code(ui, l, 120.0);
                     ui.vertical(|ui| {
@@ -427,7 +427,7 @@ impl HearthApp {
                         ui.label(
                             RichText::new("Each link works once. Your friend opens it, signs in to Tailscale, and accepts. Then they press \"Look again\" in their Hearth.")
                                 .size(11.5)
-                                .color(C_MUTED),
+                                .color(c_muted()),
                         );
                     });
                 });
@@ -459,13 +459,13 @@ impl HearthApp {
             ui.label(RichText::new(title).size(12.5).strong());
             for p in list {
                 ui.horizontal(|ui| {
-                    let color = if p.online { C_GREEN } else { C_MUTED };
+                    let color = if p.online { C_GREEN } else { c_muted() };
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, color);
                     ui.label(RichText::new(&p.name).strong());
-                    ui.label(RichText::new(&p.os).size(11.5).color(C_MUTED));
+                    ui.label(RichText::new(&p.os).size(11.5).color(c_muted()));
                     if !p.mine && !p.owner.is_empty() {
-                        ui.label(RichText::new(format!("· {}", p.owner)).size(11.5).color(C_MUTED));
+                        ui.label(RichText::new(format!("· {}", p.owner)).size(11.5).color(c_muted()));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(if p.online { "online" } else { "offline" }).size(11.5).color(color));
@@ -474,17 +474,17 @@ impl HearthApp {
             }
         }
         if st.peers.is_empty() {
-            ui.label(RichText::new("No other devices yet. Install Tailscale on your phone or another computer and sign in with the same account.").size(12.0).color(C_MUTED));
+            ui.label(RichText::new("No other devices yet. Install Tailscale on your phone or another computer and sign in with the same account.").size(12.0).color(c_muted()));
         }
     }
 }
 
 fn network_badge(st: &Option<crate::tailnet::TailnetStatus>) -> (&'static str, Color32) {
     match st {
-        None => ("Checking…", C_MUTED),
+        None => ("Checking…", c_muted()),
         Some(s) if s.connected() => ("Connected", C_GREEN),
         Some(s) if !s.installed => ("Not installed", C_LIVE),
-        Some(s) if s.signed_out() => ("Signed out", C_ACCENT),
-        Some(_) => ("Not connected", C_ACCENT),
+        Some(s) if s.signed_out() => ("Signed out", c_accent()),
+        Some(_) => ("Not connected", c_accent()),
     }
 }

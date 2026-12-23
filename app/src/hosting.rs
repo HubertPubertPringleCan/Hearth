@@ -188,12 +188,48 @@ fn wait_port_free(port: u16, ms: u64) -> bool {
     !port_answers(port)
 }
 
+/// The secret of the server on `port`, when it's one on this computer (see the server's
+/// `make_local_key`): showing it makes this app the host's.
+pub fn local_key(port: u16) -> Option<String> {
+    let dir = running_hosts().into_iter().find(|h| h.port == Some(port)).map(|h| h.data_dir.unwrap_or_else(crate::server::default_data_dir))?;
+    std::fs::read_to_string(dir.join("local.key")).ok().filter(|k| !k.is_empty())
+}
+
+/// Ask the server running from this folder for a code (see `door`).
+pub fn code_for(dir: &Path, admin: bool, hours: u32, label: &str) -> Result<String, String> {
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).map_err(|_| format!("No server is running from {}.", dir.display()));
+    let key = read("local.key")?;
+    let st: ServerStatus = serde_json::from_str(&read("status.json")?).map_err(|e| e.to_string())?;
+    let mut s = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], st.port)), Duration::from_secs(2)).map_err(|_| "The server isn't running.".to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    std::io::Write::write_all(&mut s, &encode_json(&C2S::HostCode { key, admin, hours, label: label.into() })).map_err(|e| e.to_string())?;
+    let (_, body) = read_packet(&mut s).map_err(|_| "The server didn't answer. It may be an older version.".to_string())?;
+    match serde_json::from_slice(&body) {
+        Ok(S2C::Code { code, .. }) => Ok(code),
+        Ok(S2C::CodeFailed { reason }) => Err(reason),
+        _ => Err("The server didn't understand. It may be an older version.".into()),
+    }
+}
+
+/// The secret to show the server at `addr`: only for servers on this very computer.
+pub fn local_key_for(addr: &str) -> String {
+    let (host, port) = addr.trim().rsplit_once(':').unwrap_or((addr.trim(), ""));
+    let here = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    let port = port.parse().unwrap_or(crate::proto::DEFAULT_PORT);
+    here.then(|| local_key(port)).flatten().unwrap_or_default()
+}
+
 /// Stop the host on `port` (process `pid` if known) and make sure the port is free again.
 pub fn stop_port(port: u16, pid: Option<i32>) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     if let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
         use std::io::Write;
-        let _ = s.write_all(&encode_json(&C2S::Shutdown));
+        // Hosts up to 1.0.4 only know the bare request.
+        let ask = match local_key(port) {
+            Some(key) => C2S::StopHost { key },
+            None => C2S::Shutdown,
+        };
+        let _ = s.write_all(&encode_json(&ask));
         let _ = s.flush();
     }
     if wait_port_free(port, 1200) {

@@ -3,20 +3,20 @@
 
 use super::*;
 use crate::audio::TestKind;
-use crate::client::{pick_files, FileState};
+use crate::client::FileState;
 use crate::media::{FRAME_RATES, PRESETS, RESOLUTIONS};
 use egui::{Key, Rect, TextEdit};
 
 fn level_meter(ui: &mut Ui, db: f32, gate: Option<f32>) {
     let frac = ((db + 80.0) / 70.0).clamp(0.0, 1.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(5), C_INPUT);
+    ui.painter().rect_filled(r, CornerRadius::same(5), c_input());
     let on = gate.map_or(true, |g| db >= g);
     let fill = Rect::from_min_size(r.min, vec2(r.width() * frac, r.height()));
-    ui.painter().rect_filled(fill, CornerRadius::same(5), if on { C_GREEN } else { C_MUTED });
+    ui.painter().rect_filled(fill, CornerRadius::same(5), if on { C_GREEN } else { c_muted() });
     if let Some(g) = gate {
         let gx = r.left() + r.width() * ((g + 80.0) / 70.0).clamp(0.0, 1.0);
-        ui.painter().line_segment([egui::pos2(gx, r.top() - 2.0), egui::pos2(gx, r.bottom() + 2.0)], Stroke::new(2.0, C_ACCENT));
+        ui.painter().line_segment([egui::pos2(gx, r.top() - 2.0), egui::pos2(gx, r.bottom() + 2.0)], Stroke::new(2.0, c_accent()));
     }
 }
 
@@ -71,7 +71,7 @@ impl HearthApp {
                         self.draft.kbps as f32 / 1000.0
                     ))
                     .size(11.5)
-                    .color(C_MUTED),
+                    .color(c_muted()),
                 );
                 section_label(ui, "ENCODER");
                 match &caps {
@@ -146,7 +146,7 @@ impl HearthApp {
                             ui.label(
                                 RichText::new("The connection can't carry this much: lower the bitrate (or the resolution) so every picture gets through.")
                                     .size(11.5)
-                                    .color(C_ACCENT),
+                                    .color(c_accent()),
                             );
                         } else if st.fps_captured + 5.0 < info.fps as f32 {
                             ui.label(
@@ -155,15 +155,15 @@ impl HearthApp {
                                      and the most you can get is your monitor's refresh rate. With lots of motion and still low, the desktop's screen capture is the limit.",
                                 )
                                 .size(11.5)
-                                .color(C_MUTED),
+                                .color(c_muted()),
                             );
                         }
                     }
                     if st.reused_screen {
-                        ui.label(RichText::new("Sharing the screen you picked last time (remembered).").size(11.5).color(C_MUTED));
+                        ui.label(RichText::new("Sharing the screen you picked last time (remembered).").size(11.5).color(c_muted()));
                     }
                     if let Some(n) = &st.note {
-                        ui.label(RichText::new(n).size(11.5).color(C_MUTED));
+                        ui.label(RichText::new(n).size(11.5).color(c_muted()));
                     }
                 }
                 ui.horizontal(|ui| {
@@ -199,7 +199,7 @@ impl HearthApp {
                         } else {
                             "Your desktop will ask which screen or window to share."
                         };
-                        ui.label(RichText::new(note).size(11.5).color(C_MUTED));
+                        ui.label(RichText::new(note).size(11.5).color(c_muted()));
                         if remembered
                             && ui
                                 .add_enabled(can, egui::Button::new("Go Live on a different screen…"))
@@ -239,8 +239,8 @@ impl HearthApp {
                     ui.vertical(|ui| {
                         ui.set_width(130.0);
                         for (tab, label) in [
-                            (SettingsTab::Profile, "👤 Profile"),
                             (SettingsTab::Account, "🔑 Account"),
+                            (SettingsTab::Appearance, "🎨 Appearance"),
                             (SettingsTab::Audio, "🎤 Voice & audio"),
                             (SettingsTab::Soundboard, "🎵 Soundboard"),
                             (SettingsTab::Notifications, "🔔 Notifications"),
@@ -252,14 +252,14 @@ impl HearthApp {
                             }
                         }
                         ui.add_space(12.0);
-                        ui.label(RichText::new(format!("Hearth {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(C_MUTED));
+                        ui.label(RichText::new(format!("Hearth {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(c_muted()));
                     });
                     ui.separator();
                     ui.vertical(|ui| {
                         ui.set_width(400.0);
                         ui.set_min_height(380.0);
                         match self.settings_tab {
-                            SettingsTab::Profile => self.tab_profile(ui),
+                            SettingsTab::Appearance => self.tab_appearance(ui),
                             SettingsTab::Account => self.tab_account(ui),
                             SettingsTab::Audio => self.tab_audio(ui, ctx),
                             SettingsTab::Soundboard => self.tab_soundboard(ui, ctx),
@@ -276,76 +276,56 @@ impl HearthApp {
         }
     }
 
-    fn tab_profile(&mut self, ui: &mut Ui) {
-        section_label(ui, "PROFILE");
+    fn tab_appearance(&mut self, ui: &mut Ui) {
+        section_label(ui, "YOUR PROFILE");
         ui.horizontal(|ui| {
-            let p = self.profile_draft.clone();
-            self.avatar(ui, &p, 72.0, 0.0);
-            ui.vertical(|ui| {
-                if ui.button("Choose picture…").clicked() {
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let (c2, parent) = (ui.ctx().clone(), self.parent_window());
-                    std::thread::spawn(move || {
-                        let _ = tx.send(pick_files("Choose a profile picture", parent, crate::client::Pick::Image));
-                        c2.request_repaint();
-                    });
-                    self.picking_avatar = Some(rx);
-                }
-                if self.profile_draft.avatar.is_some() && ui.button("Remove picture").clicked() {
-                    self.profile_draft.avatar = None;
-                }
-            });
-        });
-        ui.add_space(6.0);
-        ui.label("Name");
-        ui.add(TextEdit::singleline(&mut self.profile_draft.name).char_limit(32).desired_width(f32::INFINITY));
-        ui.label("Status");
-        ui.add(TextEdit::singleline(&mut self.profile_draft.status).char_limit(80).hint_text("What are you up to?").desired_width(f32::INFINITY));
-        ui.horizontal(|ui| {
-            ui.label("Name colour");
-            let mut c = self.profile_draft.color.unwrap_or_else(|| {
-                let c = hash_color(&self.profile_draft.name);
-                [c.r(), c.g(), c.b()]
-            });
-            if ui.color_edit_button_srgb(&mut c).changed() {
-                self.profile_draft.color = Some(c);
-            }
-            if self.profile_draft.color.is_some() && ui.small_button("Automatic").clicked() {
-                self.profile_draft.color = None;
+            let p = self.settings.profile.clone();
+            self.avatar(ui, &p, 40.0, 0.0);
+            ui.label(super::emoji::person_text(&p.name, 15.0).strong());
+            if ui.button("Edit profile page…").clicked() {
+                self.open_profile();
             }
         });
-        ui.add_space(10.0);
-        let changed = self.profile_draft != self.settings.profile;
-        ui.horizontal(|ui| {
-            if ui.add_enabled(changed && !self.profile_draft.name.trim().is_empty(), accent_button("Save profile")).clicked() {
-                self.profile_draft.name = self.profile_draft.name.trim().to_string();
-                self.settings.profile = self.profile_draft.clone();
-                self.settings.save();
-                if let Some(c) = &self.client {
-                    c.send(&C2S::UpdateProfile { profile: self.settings.profile.clone() });
-                }
-                self.toast("Profile saved");
+        ui.add_space(12.0);
+        section_label(ui, "WHAT OTHERS CHOSE");
+        let mut changed = ui.checkbox(&mut self.settings.show_themes, "Show servers and conversations in their own look").changed();
+        changed |= ui.checkbox(&mut self.settings.show_effects, "Moving backgrounds and effects").changed();
+        ui.label(RichText::new("Effects rest while you're in another window. Turning them off saves a little power.").size(11.5).color(c_muted()));
+        ui.add_space(12.0);
+        section_label(ui, "SERVERS");
+        if ui.checkbox(&mut self.settings.stay_connected, "Stay connected to all my servers").changed() {
+            changed = true;
+            if !self.settings.stay_connected {
+                self.parked.retain(|_, a| a.keep_without_staying());
             }
-            if changed && ui.button("Undo").clicked() {
-                self.profile_draft = self.settings.profile.clone();
-            }
-        });
-        ui.label(RichText::new("Your profile is shown on every server you join, on all your devices.").size(11.5).color(C_MUTED));
+        }
+        ui.label(RichText::new("Going from one to another takes no time, and you hear about new messages on all of them.").size(11.5).color(c_muted()));
+        if changed {
+            self.settings.save();
+        }
     }
 
     fn tab_account(&mut self, ui: &mut Ui) {
         section_label(ui, "ACCOUNT NUMBER");
         ui.label(
-            RichText::new("Your account is just this number: no email, no password. Use it on your phone or other computers to be the same person everywhere.")
+            RichText::new("This number says who you are: no email, no password. Use it on your phone or other computers to be the same person everywhere.")
                 .size(12.0)
-                .color(C_MUTED),
+                .color(c_muted()),
+        );
+        ui.label(
+            RichText::new(
+                "On a server with a guest list, the number alone doesn't get you in: each new device also needs a device code. Make one on a device \
+                 that's already in (open the server, press Devices, or Guests if you manage it), or ask the host for one.",
+            )
+            .size(12.0)
+            .color(c_muted()),
         );
         let shown = if self.show_account {
             format_account_number(&self.settings.account)
         } else {
             format!("•••• •••• •••• {}", &self.settings.account[self.settings.account.len().saturating_sub(4)..])
         };
-        Frame::new().fill(C_MAIN).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(shown).monospace().size(20.0));
         });
@@ -383,12 +363,12 @@ impl HearthApp {
                 self.settings.save();
             }
         });
-        ui.label(RichText::new("Shown to others next to your name, so they can tell your phone from your computer.").size(11.5).color(C_MUTED));
+        ui.label(RichText::new("Shown to others next to your name, so they can tell your phone from your computer.").size(11.5).color(c_muted()));
     }
 
     fn tab_audio(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         section_label(ui, "MICROPHONE");
-        let engine_level = self.client.as_ref().and_then(|c| {
+        let engine_level = self.call_client().as_ref().and_then(|c| {
             c.audio.lock().unwrap().as_ref().filter(|a| a.has_mic).map(|a| (a.level_db(), a.error.lock().unwrap().clone()))
         });
         ui.horizontal(|ui| {
@@ -404,7 +384,7 @@ impl HearthApp {
             Some(db) => level_meter(ui, db, Some(self.settings.gate_db)),
             None => level_meter(ui, -100.0, Some(self.settings.gate_db)),
         }
-        ui.label(RichText::new("Sound past the orange line is sent; quieter sound (background noise) isn't.").size(11.5).color(C_MUTED));
+        ui.label(RichText::new("Sound past the orange line is sent; quieter sound (background noise) isn't.").size(11.5).color(c_muted()));
         if let Some((_, Some(e))) = &engine_level {
             ui.label(RichText::new(e).color(C_LIVE));
         }
@@ -424,7 +404,7 @@ impl HearthApp {
                 }
             }
             if testing_mic {
-                ui.label(RichText::new("Speak: you should hear yourself. Use headphones to avoid echo.").size(11.5).color(C_MUTED));
+                ui.label(RichText::new("Speak: you should hear yourself. Use headphones to avoid echo.").size(11.5).color(c_muted()));
             }
         });
         ui.add_space(10.0);
@@ -450,7 +430,7 @@ impl HearthApp {
                 }
             }
             if playing {
-                ui.label(RichText::new("You should hear three rising notes.").size(11.5).color(C_MUTED));
+                ui.label(RichText::new("You should hear three rising notes.").size(11.5).color(c_muted()));
             }
         });
         if let Some(e) = &self.audio_test_error {
@@ -460,7 +440,7 @@ impl HearthApp {
             ui.label(
                 RichText::new("Sound goes through your system directly, because this app's sandbox can't reach the sound system.")
                     .size(11.0)
-                    .color(C_MUTED),
+                    .color(c_muted()),
             );
         }
         ui.add_space(8.0);
@@ -471,7 +451,7 @@ impl HearthApp {
                 "Opus isn't installed: voice is sent uncompressed (fine on a home network)."
             })
             .size(11.5)
-            .color(C_MUTED),
+            .color(c_muted()),
         );
     }
 
@@ -491,7 +471,7 @@ impl HearthApp {
         ui.label(
             RichText::new("Desktop notifications appear when Hearth isn't the window you're using. Messages in the channel you're looking at don't notify.")
                 .size(11.5)
-                .color(C_MUTED),
+                .color(c_muted()),
         );
         if ui.button("Try it").clicked() {
             media::play_chime();
@@ -513,7 +493,7 @@ impl HearthApp {
                 "This desktop has no system tray, so closing the window quits Hearth."
             })
             .size(11.5)
-            .color(C_MUTED),
+            .color(c_muted()),
         );
     }
 
@@ -562,7 +542,7 @@ impl HearthApp {
             }
             if running {
                 ui.spinner();
-                ui.label(RichText::new("Pick a screen in the window your desktop opened (it may be behind this one).").size(11.5).color(C_ACCENT));
+                ui.label(RichText::new("Pick a screen in the window your desktop opened (it may be behind this one).").size(11.5).color(c_accent()));
             }
         });
         if let Some(t) = &self.screen_test {
@@ -579,7 +559,7 @@ impl HearthApp {
         ui.label(
             RichText::new("Problems are also written to hearth_launcher.log in your settings folder.")
                 .size(11.5)
-                .color(C_MUTED),
+                .color(c_muted()),
         );
     }
 
@@ -598,7 +578,7 @@ impl HearthApp {
             draft.name = settings.name.clone();
             draft.max_upload_mb = settings.max_upload_mb;
         }
-        let mut open = true;
+        let (mut open, mut customize) = (true, false);
         egui::Window::new("Server settings")
             .open(&mut open)
             .collapsible(false)
@@ -606,6 +586,10 @@ impl HearthApp {
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_width(460.0);
+                if ui.add(accent_button("Customize look…").min_size(vec2(150.0, 32.0))).on_hover_text("Background, effects, colours and picture").clicked() {
+                    customize = true;
+                }
+                ui.add_space(8.0);
                 section_label(ui, "GENERAL");
                 egui::Grid::new("srvset").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
                     ui.label("Server name");
@@ -628,7 +612,7 @@ impl HearthApp {
                     });
                     ui.end_row();
                     ui.label("Port");
-                    ui.label(RichText::new(format!("{} — change it on the host computer's Home page", settings.port)).color(C_MUTED));
+                    ui.label(RichText::new(format!("{} — change it on the host computer's Home page", settings.port)).color(c_muted()));
                     ui.end_row();
                 });
                 if ui.add(accent_button("Save")).clicked() {
@@ -674,86 +658,10 @@ impl HearthApp {
                     }
                 });
             });
-        if open {
+        if customize {
+            self.open_customize();
+        } else if open {
             self.server_draft = Some(draft);
-        }
-    }
-
-    /// A member's card: profile, and how loud their voice and stream are for you.
-    pub(super) fn member_window(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.member_popup else { return };
-        let Some(client) = self.client.clone() else { return };
-        let (member, me) = {
-            let s = client.shared.lock().unwrap();
-            (s.members.get(&id).cloned(), s.me)
-        };
-        let Some(m) = member else {
-            self.member_popup = None;
-            return;
-        };
-        let key = Self::member_key(&m);
-        let mut open = true;
-        let mut watch = false;
-        egui::Window::new(m.name().to_string())
-            .id(egui::Id::new("member-card"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .title_bar(false)
-            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.set_width(320.0);
-                ui.horizontal(|ui| {
-                    let level = self.talk_level(&client, id, me);
-                    self.avatar(ui, &m.profile, 64.0, level);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(m.name()).size(18.0).strong().color(profile_color(&m.profile)));
-                        if !m.profile.status.is_empty() {
-                            ui.label(RichText::new(&m.profile.status).color(C_MUTED));
-                        }
-                        let mut line = m.device.clone();
-                        if m.web {
-                            line.push_str(" · web");
-                        }
-                        if m.is_host {
-                            line.push_str(" · host");
-                        }
-                        ui.label(RichText::new(line).size(11.5).color(C_MUTED));
-                    });
-                });
-                if id != me {
-                    ui.add_space(8.0);
-                    let mut v = *self.settings.voice_volumes.get(&key).unwrap_or(&1.0) * 100.0;
-                    ui.label("Voice volume");
-                    ui.spacing_mut().slider_width = 240.0;
-                    if ui.add(egui::Slider::new(&mut v, 0.0..=200.0).suffix(" %")).changed() {
-                        self.settings.voice_volumes.insert(key.clone(), v / 100.0);
-                        self.settings.save();
-                    }
-                    let mut sv = *self.settings.stream_volumes.get(&key).unwrap_or(&1.0) * 100.0;
-                    ui.label("Stream volume");
-                    if ui.add(egui::Slider::new(&mut sv, 0.0..=200.0).suffix(" %")).changed() {
-                        self.settings.stream_volumes.insert(key.clone(), sv / 100.0);
-                        self.settings.save();
-                    }
-                    if m.stream.is_some() && ui.add(accent_button("🖥 Watch stream")).clicked() {
-                        watch = true;
-                    }
-                } else if ui.button("Edit my profile").clicked() {
-                    self.member_popup = None;
-                    self.open_settings(SettingsTab::Profile);
-                }
-                ui.add_space(4.0);
-                if ui.button("Close").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    self.member_popup = None;
-                }
-            });
-        if !open {
-            self.member_popup = None;
-        }
-        if watch {
-            self.member_popup = None;
-            self.watch(id);
         }
     }
 
@@ -778,7 +686,7 @@ impl HearthApp {
             let scale = ((screen.width() - 80.0) / ts.x).min((screen.height() - 80.0) / ts.y).min(1.0);
             let r = Rect::from_center_size(screen.center(), ts * scale);
             ui.painter().image(tex.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-            ui.painter().text(screen.center_bottom() - vec2(0.0, 20.0), Align2::CENTER_CENTER, "Click anywhere or press Esc to close", FontId::proportional(12.0), C_MUTED);
+            ui.painter().text(screen.center_bottom() - vec2(0.0, 20.0), Align2::CENTER_CENTER, "Click anywhere or press Esc to close", FontId::proportional(12.0), c_muted());
             if resp.clicked() {
                 close = true;
             }

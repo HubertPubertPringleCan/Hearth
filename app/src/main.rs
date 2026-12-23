@@ -4,15 +4,26 @@
 //! `hearth --server [options]`   runs only the lightweight host (no window)
 //! `hearth --screenshot out.png` opens the app, draws ~120 frames, saves a picture and exits
 
+mod anim;
 mod audio;
 mod client;
+mod clip;
+mod dm;
+mod door;
+mod grab;
+mod guests;
 mod hosting;
 mod media;
 mod mesh;
+mod natpmp;
 mod opus;
+mod pictures;
 mod proto;
 mod server;
+#[cfg(test)]
+mod server_door;
 mod settings;
+mod signed;
 mod tailnet;
 mod testbot;
 mod dnd;
@@ -34,6 +45,9 @@ fn usage() {
          \x20   --password TEXT            password people need to join\n\
          \x20   --max-upload MB            largest file people may send\n\
          \x20   --upnp                     ask the router to forward the port\n\
+         \x20   --access WHERE             who can reach it: private (default), home or internet\n\
+         hearth --invite [--data DIR] [--admin] [--hours N] [--label NAME]\n\
+         \x20                              make a code at a running server\n\
          hearth --connect HOST:PORT     open the app and join that server\n\
          hearth --screenshot FILE.png   save a picture of the window and exit",
         env!("CARGO_PKG_VERSION"),
@@ -158,7 +172,7 @@ fn main() {
             }
             Err(e) => println!("start failed: {e}"),
         }
-        let inv = mesh::Invite { n: "Movie night".into(), a: "100.64.0.5:7777".into(), k: Some("tskey-auth-example".into()), p: None };
+        let inv = mesh::Invite { n: "Movie night".into(), a: "100.64.0.5:7777".into(), k: Some("tskey-auth-example".into()), p: None, ..Default::default() };
         let code = mesh::encode_invite(&inv);
         println!("invite: {code}");
         println!("decoded from pasted text: {:?}", mesh::decode_invite(&format!("Join me! {code} see you")));
@@ -220,10 +234,28 @@ fn main() {
         return;
     }
     if let Some(addr) = args.iter().position(|a| a == "--test-person").and_then(|i| args.get(i + 1)) {
-        let bot = testbot::TestPerson::start(addr, "", egui::Context::default());
+        let bot = testbot::TestPerson::start(addr, "", testbot::TestVideo::from_env(), egui::Context::default());
         let secs: u64 = args.iter().position(|a| a == "--for").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(30);
         std::thread::sleep(std::time::Duration::from_secs(secs));
         println!("test person: {}", bot.status.lock().unwrap());
+        return;
+    }
+    if let Some(i) = args.iter().position(|a| a == "--picture-check") {
+        let a = |n: usize| args.get(i + n).cloned().unwrap_or_default();
+        let (file, size, out) = (a(1), (a(2).parse().unwrap_or(1920), a(3).parse().unwrap_or(1080)), a(4));
+        let _ = eframe::run_native(
+            "Hearth picture check",
+            eframe::NativeOptions::default(),
+            Box::new(move |cc| {
+                let gl = cc.gl.as_ref().ok_or("no OpenGL")?;
+                let version = eframe::egui_glow::ShaderVersion::get(gl);
+                match ui::video::check(gl, version.version_declaration(), &file, size, &out) {
+                    Ok(t) => println!("{t}"),
+                    Err(e) => println!("failed: {e}"),
+                }
+                std::process::exit(0)
+            }),
+        );
         return;
     }
     if args.iter().any(|a| a == "--media-check") {
@@ -261,6 +293,32 @@ fn main() {
             settings::log_line(&msg);
             // The launcher exits with code 2 when its start-up fails or is cancelled.
             std::process::exit(2);
+        }
+        return;
+    }
+    // Used by tools/publish.sh before a release goes out.
+    if let Some(i) = args.iter().position(|a| a == "--check-release") {
+        let (Some(manifest), Some(app)) = (args.get(i + 1), args.get(i + 2)) else { return usage() };
+        match update::check_release(manifest.as_ref(), app.as_ref()) {
+            Ok(m) => println!("{m}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // For hosts without a screen: a code for someone new, from the server running here.
+    if args.iter().any(|a| a == "--invite") {
+        let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+        let data = after("--data").map(PathBuf::from).unwrap_or_else(server::default_data_dir);
+        let hours = after("--hours").and_then(|h| h.parse().ok()).unwrap_or(24);
+        match hosting::code_for(&data, args.iter().any(|a| a == "--admin"), hours, &after("--label").unwrap_or_default()) {
+            Ok(code) => println!("{code}"),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
         }
         return;
     }

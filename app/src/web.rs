@@ -149,6 +149,23 @@ pub fn handle_http(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> 
                 None => respond(&mut w, "404 Not Found", "text/plain", b"Not found", ""),
             }
         }
+        ("GET", p) if p.starts_with("/pictures/") => {
+            let token = req.query.get("t").cloned().unwrap_or_default();
+            match server::web_picture(&state, &token, &p[10..]) {
+                Some(b) if crate::pictures::is_picture(&b) => {
+                    // The name is the content's fingerprint, so it never changes.
+                    write!(
+                        w,
+                        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=31536000, immutable\r\nConnection: close\r\n\r\n",
+                        crate::pictures::content_type(&b),
+                        b.len()
+                    )?;
+                    w.write_all(&b)?;
+                    w.flush()
+                }
+                _ => respond(&mut w, "404 Not Found", "text/plain", b"Not found", ""),
+            }
+        }
         ("POST", "/upload") => {
             let q = &req.query;
             let size: u64 = req.headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -293,11 +310,13 @@ fn websocket(state: Arc<Mutex<State>>, stream: TcpStream, mut reader: BufReader<
     stream.set_read_timeout(None)?;
     let hello = if op == 1 { serde_json::from_slice::<C2S>(&data).ok() } else { None };
     let admitted = match hello {
-        Some(h) => server::admit(&state, &outbox, h, is_local, true),
+        Some(h) => server::admit(&state, &outbox, h, is_local, true, None),
         None => Err("Not a Hearth app".into()),
     };
     let id = match admitted {
-        Ok(id) => id,
+        Ok(server::Admitted::In(id)) => id,
+        // Only happens to people with a key, which browsers don't have.
+        Ok(server::Admitted::Wait) => return Ok(()),
         Err(reason) => {
             outbox.send(&S2C::Rejected { reason });
             std::thread::sleep(Duration::from_millis(300));

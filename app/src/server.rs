@@ -6,6 +6,8 @@
 use crate::proto::*;
 use crate::web;
 use serde::{Deserialize, Serialize};
+use crate::door::{Caller, Guard, Identity, Ticket};
+use crate::guests::{self, Accounts};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -32,8 +34,10 @@ const GOP_CACHE_LIMIT: usize = 32 * 1024 * 1024;
 const VOICE_BACKLOG_LIMIT: usize = 1024 * 1024;
 /// File data queued per download before the reader waits.
 const FILE_BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
-/// Largest avatar picture accepted (base64 text).
-const MAX_AVATAR: usize = 96 * 1024;
+/// Most custom emojis, and most stickers, a server keeps.
+const MAX_EMOJIS: usize = 250;
+/// Largest private message (or piece of one) passed on between members.
+const MAX_RELAY: usize = 512 * 1024;
 
 /// Who may connect to a server at all. Anyone else is dropped before a single byte is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -43,7 +47,7 @@ pub enum Access {
     PrivateNetwork,
     /// Your private network plus devices on your home network.
     HomeNetwork,
-    /// Anyone who can reach the port, including the internet.
+    /// From the internet too, but only people on the guest list (see `door`).
     Internet,
 }
 
@@ -60,11 +64,21 @@ impl Access {
         }
     }
 
+    /// Whether someone may also come in without a key: only from this computer or a private
+    /// network. (`ours` is the address they reached. Providers that share one address among homes
+    /// use the same range as Tailscale, but then it's not a Tailscale address they arrive at.)
+    fn keyless(&self, ip: &IpAddr, ours: &IpAddr) -> bool {
+        match self {
+            Access::Internet => ip.to_canonical().is_loopback() || (crate::tailnet::is_tailnet_ip(ip) && crate::tailnet::is_tailnet_ip(ours)),
+            _ => self.allows(ip),
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Access::PrivateNetwork => "Private network only (Tailscale)",
             Access::HomeNetwork => "Private network + home Wi-Fi",
-            Access::Internet => "Anyone on the internet (open port)",
+            Access::Internet => "From anywhere, with a code",
         }
     }
 }
@@ -117,13 +131,6 @@ pub struct ServerStatus {
     pub access: Access,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-struct AccountRecord {
-    profile: Profile,
-    devices: Vec<String>,
-    admin: bool,
-}
-
 struct Upload {
     file_id: u64,
     file: File,
@@ -132,6 +139,7 @@ struct Upload {
     received: u64,
     channel: u32,
     text: String,
+    emojis: Vec<EmojiRef>,
     name: String,
 }
 
@@ -149,9 +157,31 @@ struct Conn {
     is_admin: bool,
     is_local: bool,
     web: bool,
+    /// The device's key, when it came through the door.
+    key: String,
+    /// Asked for the guest list.
+    wants_guests: bool,
     viewers: HashSet<u32>,
     need_key: HashSet<u32>,
     uploads: HashMap<u64, Upload>,
+    contact: Option<Contact>,
+}
+
+/// The look, picture and emojis of a server, kept next to its settings (`look.json`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct Dressing {
+    look: Look,
+    icon: Option<String>,
+    emojis: Vec<CustomEmoji>,
+}
+
+/// A picture on its way to the host, and who's waiting for it.
+struct Wanted {
+    asked: std::time::Instant,
+    from: Option<u32>,
+    incoming: crate::pictures::Incoming,
+    waiting: HashSet<u32>,
 }
 
 impl Conn {
@@ -167,6 +197,7 @@ impl Conn {
             stream: self.stream.clone(),
             is_host: self.is_admin,
             web: self.web,
+            contact: self.contact.clone(),
         }
     }
 }
@@ -188,11 +219,26 @@ pub struct State {
     next_file: u64,
     gops: HashMap<u32, Gop>,
     log: Option<File>,
-    accounts: HashMap<String, AccountRecord>,
+    accounts: Accounts,
+    book: guests::Book,
+    /// The server's public key.
+    key: String,
+    /// The router's address on the internet, and what came of asking it to open the port.
+    public_ip: Option<String>,
+    /// The port there: routers may pick another one.
+    public_port: u16,
+    router: String,
+    /// The router that opened the port with NAT-PMP.
+    opened_at: Option<SocketAddr>,
     /// Web sessions: token -> member id.
     tokens: HashMap<String, u32>,
     /// Voice decoders for web listeners, per (speaker, stream sound).
     decoders: HashMap<(u32, bool), Option<crate::opus::Decoder>>,
+    dressing: Dressing,
+    /// Pictures asked for but not here yet, by id.
+    wanted: HashMap<String, Wanted>,
+    /// What an app on this computer shows to prove that it is (new at every start).
+    local_key: String,
 }
 
 impl State {
@@ -215,7 +261,99 @@ impl State {
             max_upload_mb: self.cfg.max_upload_mb,
             has_password: !self.cfg.password.is_empty(),
             port: self.cfg.port,
+            look: self.dressing.look.clone(),
+            icon: self.dressing.icon.clone(),
+            features: FEATURES,
         }
+    }
+
+    fn save_dressing(&self) {
+        if let Ok(s) = serde_json::to_string_pretty(&self.dressing) {
+            let _ = fs::write(self.cfg.data_dir.join("look.json"), s);
+        }
+    }
+
+    fn picture_path(&self, id: &str) -> Option<PathBuf> {
+        crate::pictures::valid_id(id).then(|| self.cfg.data_dir.join("pictures").join(id))
+    }
+
+    /// Make sure the host has a picture that's being used: ask `from` (or, when they may be
+    /// gone, everyone) for it. `waiting` gets it as soon as it's here.
+    fn want_picture(&mut self, id: &str, from: Option<u32>, waiting: Option<u32>) {
+        let Some(path) = self.picture_path(id) else { return };
+        if path.exists() {
+            return;
+        }
+        let known = self.wanted.get(id).is_some_and(|w| w.asked.elapsed() < Duration::from_secs(15));
+        if !known && self.wanted.len() > 2000 {
+            self.wanted.retain(|_, w| w.asked.elapsed() < Duration::from_secs(60));
+        }
+        let fresh = || Wanted {
+            asked: std::time::Instant::now(),
+            from: None,
+            incoming: crate::pictures::Incoming { size: 0, data: Vec::new() },
+            waiting: HashSet::new(),
+        };
+        let w = self.wanted.entry(id.to_string()).or_insert_with(fresh);
+        w.waiting.extend(waiting);
+        if known {
+            return;
+        }
+        w.asked = std::time::Instant::now();
+        w.from = None;
+        let ask = S2C::NeedPicture { id: id.to_string() };
+        match from.and_then(|f| self.conns.get(&f)) {
+            Some(c) => c.outbox.send(&ask),
+            None => self.broadcast(&ask, waiting),
+        }
+    }
+
+    fn picture_part(&mut self, id: u32, pic: &str, at: u32, size: u32, data: &str) {
+        let Some(path) = self.picture_path(pic) else { return };
+        let Some(w) = self.wanted.get_mut(pic) else { return };
+        // Several may answer: the first one's slices count.
+        if *w.from.get_or_insert(id) != id {
+            return;
+        }
+        w.asked = std::time::Instant::now();
+        if !w.incoming.add(at, size, data) {
+            self.wanted.remove(pic);
+            return;
+        }
+        if !w.incoming.complete() {
+            return;
+        }
+        let Some(w) = self.wanted.remove(pic) else { return };
+        let bytes = w.incoming.data;
+        if !crate::pictures::is_picture(&bytes) || crate::pictures::id_of(&bytes) != pic {
+            return;
+        }
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if fs::write(&path, &bytes).is_ok() {
+            for c in w.waiting.iter().filter_map(|c| self.conns.get(c)) {
+                send_picture(c.outbox.clone(), pic.to_string(), bytes.clone());
+            }
+        }
+    }
+
+    /// The custom emojis a message may show: the ones it came with, or (typed in a browser or an
+    /// older version) this server's with those names.
+    fn emojis_for(&mut self, id: u32, text: &str, sent: Vec<EmojiRef>) -> Vec<EmojiRef> {
+        let mut out: Vec<EmojiRef> = Vec::new();
+        for (_, _, name) in emoji_names(text) {
+            if out.iter().any(|e| e.name == name) || out.len() >= 50 {
+                continue;
+            }
+            let found = sent.iter().find(|e| e.name == name && crate::pictures::valid_id(&e.id)).cloned();
+            let found = found.or_else(|| self.dressing.emojis.iter().find(|e| !e.sticker && e.name == name).map(|e| e.to_ref()));
+            out.extend(found);
+        }
+        for e in &out {
+            self.want_picture(&e.id, Some(id), None);
+        }
+        out
     }
 
     fn post(&mut self, msg: ChatMessage) {
@@ -239,8 +377,156 @@ impl State {
     }
 
     fn save_accounts(&self) {
-        if let Ok(s) = serde_json::to_string_pretty(&self.accounts) {
-            let _ = fs::write(self.cfg.data_dir.join("accounts.json"), s);
+        write_private(&self.cfg.data_dir.join("accounts.json"), &self.accounts);
+    }
+
+    fn save_guests(&self) {
+        self.save_accounts();
+        write_private(&self.cfg.data_dir.join("guests.json"), &self.book);
+    }
+
+    /// Every address this server may be reached at, the best first.
+    fn addrs(&self) -> Vec<String> {
+        let port = self.cfg.port;
+        let mut v = Vec::new();
+        if !self.book.address.is_empty() {
+            v.push(with_port(&self.book.address, port));
+        }
+        if self.cfg.access == Access::Internet {
+            if let Some(ip) = self.public_ip.as_ref().and_then(|p| p.parse::<IpAddr>().ok()).filter(is_public) {
+                v.push(with_port(&ip.to_string(), self.public_port));
+            }
+        }
+        let own = interface_ips();
+        if self.cfg.access == Access::Internet {
+            v.extend(own.iter().filter(|ip| ip.is_ipv6() && is_public(ip)).take(4).map(|ip| with_port(&ip.to_string(), port)));
+        }
+        if self.cfg.access != Access::PrivateNetwork {
+            v.push(with_port(&lan_ip(), port));
+        }
+        v.extend(own.iter().filter(|ip| crate::tailnet::is_tailnet_ip(ip)).map(|ip| with_port(&ip.to_string(), port)));
+        let mut seen = HashSet::new();
+        v.retain(|a| !a.starts_with("127.0.0.1") || *a == with_port(&self.book.address, port));
+        v.retain(|a| seen.insert(a.clone()));
+        v
+    }
+
+    /// The guest list as this member may see it.
+    fn guests_for(&self, c: &Conn) -> Guests {
+        let online = |f: &dyn Fn(&Conn) -> bool| self.conns.values().any(f);
+        let mut people: Vec<Guest> = self
+            .accounts
+            .iter()
+            .filter(|(a, _)| c.is_admin || (!c.account_key.is_empty() && **a == c.account_key))
+            .map(|(a, r)| Guest {
+                account: guests::short(a),
+                profile: Profile { name: r.profile.name.clone(), avatar: r.profile.avatar.clone(), color: r.profile.color, ..Default::default() },
+                admin: r.admin,
+                removed: r.removed,
+                online: online(&|x| x.account_key == *a),
+                me: *a == c.account_key,
+                devices: r
+                    .keys
+                    .iter()
+                    .map(|d| GuestDevice {
+                        key: d.key.clone(),
+                        name: d.name.clone(),
+                        added: d.added,
+                        last: d.last,
+                        waiting: d.waiting,
+                        online: online(&|x| x.key == d.key),
+                        this: d.key == c.key,
+                    })
+                    .collect(),
+            })
+            .collect();
+        people.sort_by_key(|p| (p.removed, !p.me, p.profile.name.to_lowercase(), p.account.clone()));
+        let mut g = Guests { people, ..Default::default() };
+        if c.is_admin {
+            let now = now_secs();
+            g.codes = self
+                .book
+                .passes
+                .iter()
+                .filter(|p| p.until > now)
+                .map(|p| OpenCode { id: p.key.clone(), label: p.label.clone(), until: p.until, admin: p.admin, account: p.account.as_deref().map(guests::short) })
+                .collect();
+            g.approve = self.book.approve;
+            g.address = self.book.address.clone();
+            g.addrs = self.addrs();
+            g.internet = self.cfg.access == Access::Internet;
+            g.router = self.router.clone();
+        }
+        g
+    }
+
+    /// Keep the changed guest list, and show it to those looking at it.
+    fn guests_changed(&self) {
+        self.save_guests();
+        self.show_guests();
+    }
+
+    fn show_guests(&self) {
+        for c in self.conns.values().filter(|c| c.wants_guests) {
+            c.outbox.send(&S2C::Guests { guests: self.guests_for(c) });
+        }
+    }
+
+    /// Tell everyone who came through the door where this server is (now).
+    fn tell_addrs(&self) {
+        let addrs = self.addrs();
+        for c in self.conns.values().filter(|c| !c.key.is_empty()) {
+            c.outbox.send(&S2C::Addresses { addrs: addrs.clone() });
+        }
+    }
+
+    /// Write a code. `pass` None: it only tells people already on the list where the server is.
+    fn code(&self, pass: Option<crate::door::Pass>) -> Result<String, String> {
+        let mut addrs = self.addrs().into_iter();
+        let a = addrs.next().ok_or("This server has no address others could reach. Let people connect from the internet or your home network first.")?;
+        Ok(crate::mesh::encode_invite(&crate::mesh::Invite {
+            n: self.cfg.name.clone(),
+            a,
+            s: Some(self.key.clone()),
+            t: pass.map(|p| crate::door::hex(&p)),
+            o: addrs.collect(),
+            ..Default::default()
+        }))
+    }
+
+    fn new_code(&mut self, admin: bool, account: Option<String>, hours: u32, label: &str) -> S2C {
+        let r = (|| {
+            self.code(None)?;
+            let (pass, until) = self.book.make_pass(admin, account, hours, label, now_secs())?;
+            Ok::<_, String>((self.code(Some(pass))?, until))
+        })();
+        match r {
+            Ok((code, until)) => {
+                self.guests_changed();
+                S2C::Code { code, until, label: label.to_string() }
+            }
+            Err(reason) => S2C::CodeFailed { reason },
+        }
+    }
+
+    /// Put members out at once: nothing they still send counts, and they get nothing more.
+    fn put_out(&mut self, who: impl Fn(&Conn) -> bool, reason: &str) {
+        let ids: Vec<u32> = self.conns.values().filter(|c| who(c)).map(|c| c.id).collect();
+        for id in ids {
+            let Some(outbox) = self.conns.get(&id).map(|c| c.outbox.clone()) else { continue };
+            self.forget(id);
+            outbox.clear();
+            outbox.send(&S2C::Rejected { reason: reason.to_string() });
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                outbox.close();
+            });
+        }
+    }
+
+    fn tell(&self, id: u32, msg: &S2C) {
+        if let Some(c) = self.conns.get(&id) {
+            c.outbox.send(msg);
         }
     }
 
@@ -283,6 +569,76 @@ pub fn is_image_name(name: &str) -> bool {
 }
 
 /// The address other computers on the home network use to reach this one.
+/// Replace a file with secrets or the guest list in it: readable by this user only, and never
+/// left half written.
+fn write_private<T: Serialize>(path: &std::path::Path, what: &T) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(text) = serde_json::to_string_pretty(what) else { return };
+    let tmp = path.with_extension("new");
+    let _ = fs::remove_file(&tmp);
+    let done = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|_| fs::rename(&tmp, path));
+    if let Err(e) = done {
+        eprintln!("couldn't write {}: {e}", path.display());
+    }
+}
+
+/// An address together with the port, unless it already has one.
+fn with_port(a: &str, port: u16) -> String {
+    let colons = a.matches(':').count();
+    if colons == 1 || a.contains("]:") {
+        a.to_string()
+    } else if colons > 1 && !a.starts_with('[') {
+        format!("[{a}]:{port}")
+    } else {
+        format!("{a}:{port}")
+    }
+}
+
+/// Reachable from the internet, as far as the address tells.
+fn is_public(ip: &IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v) => !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_multicast() || v.is_documentation() || crate::tailnet::is_tailnet_ip(ip)),
+        IpAddr::V6(v) => (v.segments()[0] & 0xe000) == 0x2000 && v.segments()[..2] != [0x2001, 0x0db8],
+    }
+}
+
+/// The addresses of this computer's own network connections (without VPNs, except Tailscale).
+fn interface_ips() -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 {
+            return out;
+        }
+        let mut cur = list;
+        while !cur.is_null() {
+            let i = &*cur;
+            cur = i.ifa_next;
+            if i.ifa_addr.is_null() {
+                continue;
+            }
+            let name = std::ffi::CStr::from_ptr(i.ifa_name).to_string_lossy().to_string();
+            if ["lo", "wg", "tun", "tap", "virbr", "docker", "br-", "veth", "mullvad", "proton", "nord"].iter().any(|p| name.starts_with(p)) {
+                continue;
+            }
+            let ip: IpAddr = match (*i.ifa_addr).sa_family as i32 {
+                libc::AF_INET => std::net::Ipv4Addr::from(u32::from_be((*(i.ifa_addr as *const libc::sockaddr_in)).sin_addr.s_addr)).into(),
+                libc::AF_INET6 => std::net::Ipv6Addr::from((*(i.ifa_addr as *const libc::sockaddr_in6)).sin6_addr.s6_addr).into(),
+                _ => continue,
+            };
+            out.push(ip);
+        }
+        libc::freeifaddrs(list);
+    }
+    out
+}
+
 pub fn lan_ip() -> String {
     // The address of a real network connection (Wi-Fi or cable). VPN tunnels, Tailscale and
     // virtual-machine bridges are skipped: their addresses mean nothing to other computers.
@@ -328,7 +684,7 @@ pub fn account_key(number: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn load_state(cfg: ServerConfig) -> State {
+fn load_state(cfg: ServerConfig, key: String) -> State {
     let dir = cfg.data_dir.clone();
     let _ = fs::create_dir_all(dir.join("files"));
     let mut channels: Vec<Channel> = fs::read_to_string(dir.join("channels.json"))
@@ -370,11 +726,14 @@ fn load_state(cfg: ServerConfig) -> State {
             }
         }
     }
-    let accounts = fs::read_to_string(dir.join("accounts.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let accounts = read_or_keep(&dir.join("accounts.json"));
+    let book = read_or_keep(&dir.join("guests.json"));
+    let public_port = cfg.port;
+    let router = if cfg.upnp { "trying" } else { "off" }.to_string();
     let log = OpenOptions::new().create(true).append(true).open(&log_path).ok();
+    let mut dressing: Dressing = fs::read_to_string(dir.join("look.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    dressing.look.clean();
+    let local_key = make_local_key(&dir);
     let state = State {
         cfg,
         conns: HashMap::new(),
@@ -386,11 +745,52 @@ fn load_state(cfg: ServerConfig) -> State {
         gops: HashMap::new(),
         log,
         accounts,
+        book,
+        key,
+        public_ip: None,
+        public_port,
+        opened_at: None,
+        router,
         tokens: HashMap::new(),
         decoders: HashMap::new(),
+        dressing,
+        wanted: HashMap::new(),
+        local_key,
     };
     state.save_channels();
     state
+}
+
+/// Read one of the server's files. One that can't be understood is put aside, not written over.
+fn read_or_keep<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path) -> T {
+    let Ok(text) = fs::read_to_string(path) else { return T::default() };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        eprintln!("{} is damaged ({e}); it's kept as .damaged", path.display());
+        let _ = fs::rename(path, path.with_extension("damaged"));
+        T::default()
+    })
+}
+
+/// A new secret in the server's folder. Only programs of this computer's user can read it, so
+/// showing it proves being on this computer. (The address of a connection doesn't: people coming
+/// through the private network can look like they're on this computer too.)
+fn make_local_key(dir: &std::path::Path) -> String {
+    use std::os::unix::fs::OpenOptionsExt;
+    let key: String = random_bytes::<24>().iter().map(|b| format!("{b:02x}")).collect();
+    let path = dir.join("local.key");
+    let _ = fs::remove_file(&path);
+    let written = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&path).and_then(|mut f| f.write_all(key.as_bytes()));
+    match written {
+        Ok(()) => key,
+        Err(_) => String::new(),
+    }
+}
+
+/// Send a picture in slices, behind chat, voice and video.
+fn send_picture(outbox: Arc<Outbox>, id: String, bytes: Vec<u8>) {
+    for (at, size, data) in crate::pictures::parts(&bytes) {
+        outbox.push(Lane::Bulk, encode_json(&S2C::PicturePart { id: id.clone(), at, size, data }));
+    }
 }
 
 fn write_status(cfg: &ServerConfig, public_ip: Option<String>, upnp: &str) {
@@ -409,33 +809,54 @@ fn write_status(cfg: &ServerConfig, public_ip: Option<String>, upnp: &str) {
     }
 }
 
-/// Ask the home router to forward the port (UPnP) and keep the lease fresh.
-fn upnp_loop(cfg: ServerConfig) {
+/// Open the port with UPnP. Returns the router's address on the internet.
+fn open_with_upnp(port: u16) -> Result<IpAddr, String> {
+    let gw = igd_next::search_gateway(Default::default()).map_err(|e| e.to_string())?;
+    let local: IpAddr = lan_ip().parse().map_err(|_| "no local address".to_string())?;
+    gw.add_port(igd_next::PortMappingProtocol::TCP, port, SocketAddr::new(local, port), 3600, "Hearth host").map_err(|e| e.to_string())?;
+    gw.get_external_ip().map_err(|e| e.to_string())
+}
+
+/// Ask the home router to open the port, and keep asking so it stays open: with NAT-PMP, which
+/// answers (or not) quickly, else with UPnP.
+fn router_loop(cfg: ServerConfig, state: Arc<Mutex<State>>) {
+    let mut outside = cfg.port;
     loop {
-        let result = (|| -> Result<Option<String>, String> {
-            let gw = igd_next::search_gateway(Default::default()).map_err(|e| e.to_string())?;
-            let local: IpAddr = lan_ip().parse().map_err(|_| "no local address".to_string())?;
-            gw.add_port(
-                igd_next::PortMappingProtocol::TCP,
-                cfg.port,
-                SocketAddr::new(local, cfg.port),
-                3600,
-                "Hearth host",
-            )
-            .map_err(|e| e.to_string())?;
-            Ok(gw.get_external_ip().ok().map(|ip| ip.to_string()))
-        })();
-        match result {
-            Ok(ip) => {
-                println!("UPnP: port {} forwarded, public address {:?}", cfg.port, ip);
-                write_status(&cfg, ip, "forwarded");
+        let quick = crate::natpmp::router().ok_or_else(|| "no router found".to_string()).and_then(|r| Ok((r, crate::natpmp::open(r, cfg.port, outside)?)));
+        let (result, by, again) = match quick {
+            Ok((r, o)) => {
+                outside = o.port;
+                state.lock().unwrap().opened_at = Some(r);
+                (Ok((IpAddr::V4(o.ip), o.port)), "NAT-PMP", (o.secs as u64 / 2).clamp(30, 600))
             }
-            Err(e) => {
-                println!("UPnP failed: {e}");
-                write_status(&cfg, None, &format!("failed: {e}"));
+            Err(no) => match open_with_upnp(cfg.port) {
+                Ok(ip) => (Ok((ip, cfg.port)), "UPnP", 30 * 60),
+                // Soon again: the computer may have started before the router.
+                Err(e) => (Err(format!("NAT-PMP: {no}; UPnP: {e}")), "", 120),
+            },
+        };
+        let mut st = state.lock().unwrap();
+        let before = (st.public_ip.clone(), st.public_port);
+        st.router = match &result {
+            Ok((ip, port)) => {
+                (st.public_ip, st.public_port) = (Some(ip.to_string()), *port);
+                if is_public(ip) {
+                    "forwarded".into()
+                } else {
+                    "failed: the router opened it, but has no address of its own on the internet: there's another router in front, or your provider shares one address among homes".into()
+                }
             }
+            // The last known address stays: it may well still work.
+            Err(e) => format!("failed: {e}"),
+        };
+        println!("Router: {} {}", st.router, by);
+        write_status(&st.cfg, st.public_ip.clone(), &st.router);
+        if before != (st.public_ip.clone(), st.public_port) {
+            st.tell_addrs();
         }
-        std::thread::sleep(Duration::from_secs(30 * 60));
+        st.show_guests();
+        drop(st);
+        std::thread::sleep(Duration::from_secs(again));
     }
 }
 
@@ -457,30 +878,32 @@ pub fn run_server(cfg: ServerConfig) -> io::Result<()> {
         lan_ip(),
         cfg.port
     );
-    if cfg.upnp {
-        let c = cfg.clone();
-        std::thread::spawn(move || upnp_loop(c));
-    }
     let access = cfg.access;
     let port = cfg.port;
-    let state = Arc::new(Mutex::new(load_state(cfg)));
+    let door = Arc::new(Door { id: Identity::load(&cfg.data_dir.join("server.key"))?, guard: Arc::default() });
+    let state = Arc::new(Mutex::new(load_state(cfg.clone(), crate::door::hex(&door.id.public()))));
     state.lock().unwrap().save_config();
+    if cfg.upnp {
+        let st = state.clone();
+        std::thread::spawn(move || router_loop(cfg, st));
+    }
     // People arriving through the Hearth network come in here (this computer only); they are
     // always guests, never the host.
     match TcpListener::bind(("127.0.0.1", crate::mesh::mesh_port(port))) {
         Ok(guest) => {
-            let st = state.clone();
+            let (st, door) = (state.clone(), door.clone());
             std::thread::spawn(move || {
                 for s in guest.incoming().flatten() {
-                    let st = st.clone();
+                    let (st, door) = (st.clone(), door.clone());
                     std::thread::spawn(move || {
-                        let _ = route_conn(st, s, true);
+                        let _ = route_conn(st, &door, s, true, None);
                     });
                 }
             });
             // Offer this server on the Hearth network when it's set up on this computer.
             std::thread::spawn(move || {
-                if crate::mesh::dir().join("state").exists() && crate::mesh::ensure_running().is_ok() {
+                // (Never from tests: this changes the network of whoever runs them.)
+                if !cfg!(test) && crate::mesh::dir().join("state").exists() && crate::mesh::ensure_running().is_ok() {
                     for _ in 0..20 {
                         if crate::mesh::status().connected() {
                             match crate::mesh::expose(port) {
@@ -500,13 +923,16 @@ pub fn run_server(cfg: ServerConfig) -> io::Result<()> {
         match stream {
             Ok(s) => {
                 // Not allowed here: hang up at once, without answering.
-                if !s.peer_addr().map_or(false, |a| access.allows(&a.ip())) {
+                let (Ok(peer), Ok(ours)) = (s.peer_addr().map(|a| a.ip()), s.local_addr().map(|a| a.ip())) else { continue };
+                // Strangers may only knock (see `door`), and not too often.
+                let ticket = if access.keyless(&peer, &ours) { None } else { door.guard.step_up(peer) };
+                if !access.allows(&peer) || (ticket.is_none() && !access.keyless(&peer, &ours)) {
                     let _ = s.shutdown(std::net::Shutdown::Both);
                     continue;
                 }
-                let st = state.clone();
+                let (st, door) = (state.clone(), door.clone());
                 std::thread::spawn(move || {
-                    let _ = route_conn(st, s, false);
+                    let _ = route_conn(st, &door, s, false, ticket);
                 });
             }
             Err(e) => eprintln!("accept failed: {e}"),
@@ -515,16 +941,64 @@ pub fn run_server(cfg: ServerConfig) -> io::Result<()> {
     Ok(())
 }
 
-/// Desktop apps speak the binary protocol; browsers start with an HTTP request.
-fn route_conn(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> io::Result<()> {
+/// What's needed to answer the door.
+struct Door {
+    id: Identity,
+    guard: Arc<Guard>,
+}
+
+/// Apps with a code knock at the door. From this computer and private networks, desktop apps may
+/// also speak the binary protocol right away, and browsers start with a web request. With a
+/// `ticket` it's a stranger, who can only knock.
+fn route_conn(state: Arc<Mutex<State>>, door: &Door, stream: TcpStream, guest: bool, ticket: Option<Ticket>) -> io::Result<()> {
     stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
-    let mut head = [0u8; 4];
-    let n = stream.peek(&mut head)?;
-    if n >= 3 && (head.starts_with(b"GET") || head.starts_with(b"POS") || head.starts_with(b"HEA") || head.starts_with(b"OPT")) {
-        return web::handle_http(state, stream, guest);
+    if ticket.is_none() {
+        stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+        let mut head = [0u8; 4];
+        let mut n = stream.peek(&mut head)?;
+        for _ in 0..100 {
+            if n == 0 || n == 4 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            n = stream.peek(&mut head)?;
+        }
+        if head.starts_with(b"GET") || head.starts_with(b"POS") || head.starts_with(b"HEA") || head.starts_with(b"OPT") {
+            return web::handle_http(state, stream, guest);
+        }
+        if head != *crate::door::MAGIC {
+            let peer = stream.peer_addr()?.ip().to_canonical();
+            let (r, w) = (stream.try_clone()?, stream.try_clone()?);
+            return serve(state, Box::new(r), Box::new(w), stream, peer.is_loopback() && !guest, None);
+        }
     }
-    handle_native(state, stream, guest)
+    let sock = stream.try_clone()?;
+    let r = crate::door::answer(stream, &door.id, &door.guard, |c| {
+        let st = state.lock().unwrap();
+        guests::known(&st.accounts, &st.book, c, now_secs())
+    });
+    if ticket.is_some() {
+        let peer = sock.peer_addr()?.ip();
+        match &r {
+            Ok(_) => door.guard.right(peer),
+            Err(_) => door.guard.wrong(peer),
+        }
+    }
+    drop(ticket);
+    match r {
+        Ok((caller, r, w)) => serve(state, Box::new(r), Box::new(w), sock, false, Some(caller)),
+        Err(e) => {
+            let _ = sock.shutdown(std::net::Shutdown::Both);
+            Err(e)
+        }
+    }
+}
+
+/// What a hello led to.
+pub enum Admitted {
+    In(u32),
+    /// An admin has to say yes first.
+    Wait,
 }
 
 /// Register a member after their hello. Returns their id, or a reason to refuse.
@@ -534,42 +1008,67 @@ pub fn admit(
     hello: C2S,
     is_local: bool,
     web: bool,
-) -> Result<u32, String> {
-    let C2S::Hello { mut profile, password, version, account, device } = hello else {
+    caller: Option<&Caller>,
+) -> Result<Admitted, String> {
+    let C2S::Hello { mut profile, password, version, account, device, contact, local_key } = hello else {
         return Err("Not a Hearth app".into());
     };
     let mut st = state.lock().unwrap();
+    let is_local = is_local && !web && !st.local_key.is_empty() && local_key == st.local_key;
     if version != PROTOCOL_VERSION {
         return Err("This host runs a different version of Hearth. Update the app on both sides.".into());
     }
-    if !st.cfg.password.is_empty() && password != st.cfg.password && !is_local {
+    if !st.cfg.password.is_empty() && password != st.cfg.password && !is_local && caller.is_none() {
         return Err("Wrong password".into());
     }
     let number = clean_account_number(&account);
-    let key = if number.len() >= 8 { account_key(&number) } else { String::new() };
-    let public = key.chars().take(8).collect::<String>();
-    profile.name = profile.name.trim().chars().filter(|c| !c.is_control()).take(32).collect();
+    let mut key = if number.len() >= 8 { account_key(&number) } else { String::new() };
+    profile.clean();
     if profile.name.is_empty() {
         profile.name = "Guest".into();
     }
-    if profile.avatar.as_ref().map_or(false, |a| a.len() > MAX_AVATAR) {
-        profile.avatar = None;
-    }
-    profile.status = profile.status.chars().take(80).collect();
     let device: String = device.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+    if let Some(c) = caller {
+        let State { accounts, book, .. } = &mut *st;
+        let asked_before = accounts.values().any(|r| r.keys.iter().any(|d| d.waiting && d.key == crate::door::hex(&c.device)));
+        match guests::enter(accounts, book, c, &key, &device, now_secs())? {
+            guests::Entry::In(account) => key = account,
+            guests::Entry::Wait => {
+                if !asked_before {
+                    if let Some(r) = st.accounts.values_mut().find(|r| r.keys.iter().any(|d| d.key == crate::door::hex(&c.device))) {
+                        r.profile = profile.clone();
+                    }
+                    for a in st.conns.values().filter(|a| a.is_admin) {
+                        a.outbox.send(&S2C::Notice { text: format!("{} is waiting to be let in", profile.name) });
+                    }
+                    st.guests_changed();
+                }
+                return Ok(Admitted::Wait);
+            }
+        }
+    } else if let Some(r) = st.accounts.get(&key).filter(|_| !is_local) {
+        if r.removed {
+            return Err("The host took you off this server's guest list.".into());
+        }
+        if r.keyed {
+            return Err("This account only gets in from its own devices. Join with a code from the host.".into());
+        }
+    }
+    let public = key.strip_prefix("device:").unwrap_or(&key).chars().take(8).collect::<String>();
     let mut is_admin = is_local;
     if !key.is_empty() {
         let rec = st.accounts.entry(key.clone()).or_default();
         rec.profile = profile.clone();
-        if !device.is_empty() && !rec.devices.contains(&device) {
+        if caller.is_none() && !device.is_empty() && !rec.devices.contains(&device) {
             rec.devices.push(device.clone());
         }
-        // Whoever hosts from this computer stays an admin from any of their devices.
+        // Whoever hosts from this computer is an admin from their other devices too, once those
+        // have a key. The number alone doesn't make an admin: it can be copied.
         if is_local {
             rec.admin = true;
         }
-        is_admin |= rec.admin;
-        st.save_accounts();
+        is_admin |= rec.admin && caller.is_some();
+        st.save_guests();
     }
     let id = st.next_conn;
     st.next_conn += 1;
@@ -594,10 +1093,14 @@ pub fn admit(
         is_admin,
         is_local,
         web,
+        key: caller.map(|c| crate::door::hex(&c.device)).unwrap_or_default(),
+        wants_guests: false,
         viewers: HashSet::new(),
         need_key: HashSet::new(),
         uploads: HashMap::new(),
+        contact: contact.and_then(Contact::clean),
     };
+    let background = conn.profile.look.picture.clone();
     let member = conn.member();
     st.conns.insert(id, conn);
     let mut history = Vec::new();
@@ -615,59 +1118,103 @@ pub fn admit(
         history,
         is_admin,
         token,
+        emojis: st.dressing.emojis.clone(),
     });
+    if let Some(p) = background {
+        st.want_picture(&p, Some(id), None);
+    }
     st.broadcast(&S2C::MemberJoined { member }, Some(id));
-    Ok(id)
+    if caller.is_some() {
+        outbox.send(&S2C::Addresses { addrs: st.addrs() });
+    }
+    st.guests_changed();
+    Ok(Admitted::In(id))
 }
 
-/// Forget a member and anything half-finished.
 pub fn leave(state: &Arc<Mutex<State>>, id: u32) {
     let mut st = state.lock().unwrap();
-    st.unwatch_all(id);
-    if let Some(conn) = st.conns.remove(&id) {
+    if let Some(o) = st.forget(id) {
+        o.close();
+    }
+}
+
+impl State {
+    /// Forget a member and anything half-finished. Returns their outbox if they were still here.
+    fn forget(&mut self, id: u32) -> Option<Arc<Outbox>> {
+        self.unwatch_all(id);
+        let conn = self.conns.remove(&id)?;
         for (_, up) in conn.uploads {
             drop(up.file);
             let _ = fs::remove_file(up.path);
         }
-        conn.outbox.close();
+        self.gops.remove(&id);
+        self.tokens.retain(|_, v| *v != id);
+        self.decoders.retain(|(u, _), _| *u != id);
+        // Pictures they were sending: whoever needs them asks again.
+        self.wanted.retain(|_, w| w.from != Some(id));
+        for c in self.conns.values_mut() {
+            c.viewers.remove(&id);
+            c.need_key.remove(&id);
+        }
+        self.broadcast(&S2C::MemberLeft { id }, None);
+        self.show_guests();
+        Some(conn.outbox)
     }
-    st.gops.remove(&id);
-    st.tokens.retain(|_, v| *v != id);
-    st.decoders.retain(|(u, _), _| *u != id);
-    for c in st.conns.values_mut() {
-        c.viewers.remove(&id);
-        c.need_key.remove(&id);
-    }
-    st.broadcast(&S2C::MemberLeft { id }, None);
 }
 
-fn handle_native(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> io::Result<()> {
-    let peer = stream.peer_addr()?;
-    let is_local = peer.ip().to_canonical().is_loopback() && !guest;
+/// Someone who may talk to the server: hear their hello, then everything else.
+fn serve(state: Arc<Mutex<State>>, r: Box<dyn Read + Send>, w: Box<dyn Write + Send>, sock: TcpStream, is_local: bool, caller: Option<Caller>) -> io::Result<()> {
     let outbox = Arc::new(Outbox::default());
     {
         let ob = outbox.clone();
-        let w = stream.try_clone()?;
+        let sock = sock.try_clone()?;
         std::thread::spawn(move || {
-            ob.run_writer(&w);
-            let _ = w.shutdown(std::net::Shutdown::Both);
+            ob.run_writer(w);
+            let _ = sock.shutdown(std::net::Shutdown::Both);
         });
     }
     let _closer = crate::proto::CloseOnDrop(outbox.clone());
-    let mut reader = BufReader::with_capacity(256 * 1024, stream.try_clone()?);
+    sock.set_read_timeout(Some(Duration::from_secs(15)))?;
+    let mut reader = BufReader::with_capacity(256 * 1024, r);
     let (kind, body) = read_packet(&mut reader)?;
-    stream.set_read_timeout(None)?;
+    sock.set_read_timeout(None)?;
     let hello = if kind == KIND_JSON { serde_json::from_slice::<C2S>(&body).ok() } else { None };
-    // A bare shutdown request from this computer (used by the app to stop a host).
-    if let Some(C2S::Shutdown) = hello {
-        if is_local {
+    // Bare requests from this computer: to stop, or for a code.
+    if let Some(C2S::StopHost { key } | C2S::HostCode { key, .. }) = &hello {
+        let mut st = state.lock().unwrap();
+        if !is_local || st.local_key.is_empty() || *key != st.local_key {
+            return Ok(());
+        }
+        if let Some(C2S::HostCode { admin, hours, label, .. }) = &hello {
+            let answer = st.new_code(*admin, None, *hours, label);
+            drop(st);
+            outbox.send(&answer);
+            std::thread::sleep(Duration::from_millis(200));
+        } else {
+            drop(st);
             shutdown(&state);
         }
         return Ok(());
     }
-    let admitted = match hello {
-        Some(h) => admit(&state, &outbox, h, is_local, false),
-        None => Err("Not a Hearth app".to_string()),
+    let mut waited = None;
+    let admitted = loop {
+        let r = match &hello {
+            Some(h) => admit(&state, &outbox, h.clone(), is_local, false, caller.as_ref()),
+            None => Err("Not a Hearth app".to_string()),
+        };
+        match r {
+            Ok(Admitted::In(id)) => break Ok(id),
+            Err(e) => break Err(if waited.is_some() { "The host didn't let you in.".into() } else { e }),
+            Ok(Admitted::Wait) => {
+                let since = *waited.get_or_insert_with(std::time::Instant::now);
+                // Sending also shows whether they're still there.
+                outbox.send(&S2C::Waiting);
+                std::thread::sleep(Duration::from_secs(1));
+                if outbox.is_closed() || since.elapsed() > Duration::from_secs(3600) {
+                    return Ok(());
+                }
+            }
+        }
     };
     let id = match admitted {
         Ok(id) => id,
@@ -690,6 +1237,10 @@ fn handle_native(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> io
 
 /// Handle one packet from a member (desktop or web).
 pub fn dispatch(state: &Arc<Mutex<State>>, id: u32, kind: u8, body: &[u8]) {
+    // Put out a moment ago.
+    if !state.lock().unwrap().conns.contains_key(&id) {
+        return;
+    }
     match kind {
         KIND_JSON => {
             if let Ok(msg) = serde_json::from_slice::<C2S>(body) {
@@ -709,7 +1260,12 @@ fn shutdown(state: &Arc<Mutex<State>>) {
     st.broadcast(&S2C::Notice { text: "The host is shutting down.".into() }, None);
     let _ = fs::remove_file(st.cfg.data_dir.join("server.pid"));
     let _ = fs::remove_file(st.cfg.data_dir.join("status.json"));
+    let (opened_at, port) = (st.opened_at, st.cfg.port);
     drop(st);
+    // Don't leave the port open for whatever comes next (it would close by itself, but later).
+    if let Some(router) = opened_at {
+        std::thread::spawn(move || crate::natpmp::close(router, port));
+    }
     std::thread::sleep(Duration::from_millis(300));
     std::process::exit(0);
 }
@@ -738,13 +1294,25 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
                 c.outbox.send(&S2C::Pong { t });
             }
         }
-        C2S::Send { channel, text } => {
-            let text: String = text.trim().chars().take(MAX_TEXT).collect();
+        C2S::Send { channel, text, emojis, sticker } => {
+            let mut text: String = text.trim().chars().take(MAX_TEXT).collect();
+            let sticker = sticker.filter(|s| crate::pictures::valid_id(&s.id) && !clean_emoji_name(&s.name).is_empty());
+            if let Some(s) = &sticker {
+                // Older versions show the sticker's name.
+                text = format!(":{}:", clean_emoji_name(&s.name));
+            }
             if text.is_empty() || !st.channels.iter().any(|c| c.id == channel) {
                 return;
             }
             let Some((name, account)) = st.conns.get(&id).map(|c| (c.profile.name.clone(), c.account.clone())) else {
                 return;
+            };
+            let emojis = match &sticker {
+                Some(s) => {
+                    st.want_picture(&s.id, Some(id), None);
+                    Vec::new()
+                }
+                None => st.emojis_for(id, &text, emojis),
             };
             let msg = ChatMessage {
                 id: st.next_msg,
@@ -755,12 +1323,14 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
                 time: now_secs(),
                 text,
                 attachment: None,
+                emojis,
+                sticker,
             };
             st.next_msg += 1;
             st.post(msg);
         }
-        C2S::UploadBegin { upload_id, channel, text, name, size } => {
-            match begin_upload(&mut st, id, channel, &name, &text, size) {
+        C2S::UploadBegin { upload_id, channel, text, name, size, emojis } => {
+            match begin_upload(&mut st, channel, &name, &text, size, emojis) {
                 Ok(up) => {
                     if let Some(c) = st.conns.get_mut(&id) {
                         c.uploads.insert(upload_id, up);
@@ -805,14 +1375,13 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             st.member_updated(id);
         }
         C2S::UpdateProfile { mut profile } => {
-            profile.name = profile.name.trim().chars().filter(|c| !c.is_control()).take(32).collect();
+            profile.clean();
             if profile.name.is_empty() {
                 return;
             }
-            if profile.avatar.as_ref().map_or(false, |a| a.len() > MAX_AVATAR) {
-                profile.avatar = None;
+            if let Some(p) = &profile.look.picture {
+                st.want_picture(p, Some(id), None);
             }
-            profile.status = profile.status.chars().take(80).collect();
             let key = st.conns.get(&id).map(|c| c.account_key.clone()).unwrap_or_default();
             // Every device signed in with the same account shows the new profile.
             let ids: Vec<u32> = st
@@ -833,6 +1402,73 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             for i in ids {
                 st.member_updated(i);
             }
+        }
+        C2S::UpdateContact { contact } => {
+            if let Some(c) = st.conns.get_mut(&id) {
+                c.contact = contact.clean();
+            }
+            st.member_updated(id);
+        }
+        C2S::GetPicture { id: pic } => {
+            let Some(path) = st.picture_path(&pic) else { return };
+            let Some(outbox) = st.conns.get(&id).map(|c| c.outbox.clone()) else { return };
+            if path.exists() {
+                drop(st);
+                std::thread::spawn(move || {
+                    if let Ok(bytes) = fs::read(path) {
+                        send_picture(outbox, pic, bytes);
+                    }
+                });
+            } else {
+                st.want_picture(&pic, None, Some(id));
+            }
+        }
+        C2S::PicturePart { id: pic, at, size, data } => st.picture_part(id, &pic, at, size, &data),
+        C2S::Relay { to, data } => {
+            if data.len() <= MAX_RELAY {
+                if let Some(c) = st.conns.get(&to).filter(|c| !c.web && c.outbox.queued(Lane::Bulk) < FILE_BACKLOG_LIMIT * 8) {
+                    c.outbox.push(Lane::Bulk, encode_json(&S2C::Relay { from: id, data }));
+                }
+            }
+        }
+        C2S::AddEmoji { mut emoji } => {
+            emoji.name = clean_emoji_name(&emoji.name);
+            let Some((account, name)) = st.conns.get(&id).map(|c| (c.account.clone(), c.profile.name.clone())) else { return };
+            let full = st.dressing.emojis.iter().filter(|e| e.sticker == emoji.sticker).count() >= MAX_EMOJIS;
+            let taken = st.dressing.emojis.iter().any(|e| e.name == emoji.name && e.sticker == emoji.sticker);
+            if emoji.name.is_empty() || full || taken || !crate::pictures::valid_id(&emoji.id) {
+                if let Some(c) = st.conns.get(&id) {
+                    let text = if full { "This server has no room for more.".to_string() } else { format!("This server already has a :{}:", emoji.name) };
+                    c.outbox.send(&S2C::Notice { text });
+                }
+                return;
+            }
+            (emoji.by, emoji.by_name) = (account, name);
+            let pic = emoji.id.clone();
+            st.dressing.emojis.push(emoji);
+            st.save_dressing();
+            st.want_picture(&pic, Some(id), None);
+            st.broadcast(&S2C::Emojis { emojis: st.dressing.emojis.clone() }, None);
+        }
+        C2S::RemoveEmoji { id: pic } => {
+            let account = st.conns.get(&id).map(|c| c.account.clone()).unwrap_or_default();
+            let before = st.dressing.emojis.len();
+            // Whoever added it, or the host.
+            st.dressing.emojis.retain(|e| e.id != pic || !(is_admin || (!account.is_empty() && e.by == account)));
+            if st.dressing.emojis.len() != before {
+                st.save_dressing();
+                st.broadcast(&S2C::Emojis { emojis: st.dressing.emojis.clone() }, None);
+            }
+        }
+        C2S::SetLook { mut look, icon } if is_admin => {
+            look.clean();
+            for p in look.picture.iter().chain(icon.iter()) {
+                st.want_picture(p, Some(id), None);
+            }
+            st.dressing.look = look;
+            st.dressing.icon = icon.filter(|i| crate::pictures::valid_id(i));
+            st.save_dressing();
+            st.broadcast(&S2C::Settings { settings: st.settings() }, None);
         }
         C2S::StartStream { info } => {
             if let Some(c) = st.conns.get_mut(&id) {
@@ -931,9 +1567,117 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             }
             st.save_config();
             let cfg = st.cfg.clone();
-            write_status(&cfg, None, if cfg.upnp { "trying" } else { "off" });
+            write_status(&cfg, st.public_ip.clone(), &st.router);
             st.broadcast(&S2C::Settings { settings: st.settings() }, None);
         }
+        C2S::GetGuests => {
+            if let Some(c) = st.conns.get_mut(&id) {
+                c.wants_guests = true;
+            }
+            if let Some(c) = st.conns.get(&id) {
+                c.outbox.send(&S2C::Guests { guests: st.guests_for(c) });
+            }
+        }
+        C2S::MakeCode { admin, hours, label } if is_admin => {
+            let answer = st.new_code(admin, None, hours, &label);
+            st.tell(id, &answer);
+        }
+        C2S::MakeDeviceCode { account } => {
+            // Only from a device that's proven to be theirs: a number alone must not lead to a key.
+            let mine = st.conns.get(&id).filter(|c| c.is_local || !c.key.is_empty()).map(|c| c.account_key.clone()).unwrap_or_default();
+            let account = match account {
+                Some(a) if is_admin => guests::by_short(&st.accounts, &a),
+                Some(_) => None,
+                None => Some(mine),
+            };
+            let answer = match account.filter(|a| !a.is_empty() && !a.starts_with("device:") && st.accounts.get(a).is_some_and(|r| !r.removed && !r.keys.iter().any(|d| d.waiting))) {
+                // One at a time, and not for long: it opens someone's account.
+                Some(a) => {
+                    st.book.passes.retain(|p| p.account.as_ref() != Some(&a));
+                    let label = format!("{}'s new device", st.accounts[&a].profile.name);
+                    st.new_code(false, Some(a), 1, &label)
+                }
+                None => S2C::CodeFailed { reason: "There's no such account to add a device to.".into() },
+            };
+            st.tell(id, &answer);
+        }
+        C2S::MakeAddressCode if is_admin => {
+            let answer = match st.code(None) {
+                Ok(code) => S2C::Code { code, until: 0, label: String::new() },
+                Err(reason) => S2C::CodeFailed { reason },
+            };
+            st.tell(id, &answer);
+        }
+        C2S::CancelCode { id: code } if is_admin => {
+            st.book.passes.retain(|p| p.key != code);
+            st.guests_changed();
+        }
+        C2S::Approve { key, yes } if is_admin => {
+            let who = st.accounts.iter().find(|(_, r)| r.keys.iter().any(|d| d.key == key && d.waiting)).map(|(a, _)| a.clone());
+            let Some(a) = who else { return };
+            if yes {
+                if let Some(d) = st.accounts.get_mut(&a).and_then(|r| r.keys.iter_mut().find(|d| d.key == key)) {
+                    d.waiting = false;
+                }
+            } else if let Some(r) = st.accounts.get_mut(&a) {
+                r.keys.retain(|d| d.key != key);
+                r.removed = r.keys.is_empty();
+            }
+            st.guests_changed();
+        }
+        C2S::RemoveDevice { key } => {
+            let me = st.conns.get(&id).map(|c| (c.account_key.clone(), c.key.clone())).unwrap_or_default();
+            let owner = st.accounts.iter().find(|(_, r)| r.keys.iter().any(|d| d.key == key)).map(|(a, _)| a.clone());
+            let Some(a) = owner.filter(|a| is_admin || *a == me.0) else { return };
+            if key == me.1 {
+                st.tell(id, &S2C::Notice { text: "That's the device you're on. Remove it from another one.".into() });
+                return;
+            }
+            if let Some(r) = st.accounts.get_mut(&a) {
+                r.keys.retain(|d| d.key != key);
+            }
+            // Codes it may have made for itself go with it.
+            st.book.passes.retain(|p| p.account.as_ref() != Some(&a));
+            st.put_out(|c| c.key == key, "This device was taken off the server's guest list.");
+            st.guests_changed();
+        }
+        C2S::RemovePerson { account } if is_admin => {
+            let me = st.conns.get(&id).map(|c| c.account_key.clone()).unwrap_or_default();
+            let Some(a) = guests::by_short(&st.accounts, &account).filter(|a| *a != me) else { return };
+            if let Some(r) = st.accounts.get_mut(&a) {
+                r.keys.clear();
+                (r.admin, r.removed) = (false, true);
+            }
+            st.book.passes.retain(|p| p.account.as_ref() != Some(&a));
+            st.put_out(|c| c.account_key == a, "The host took you off this server's guest list.");
+            st.guests_changed();
+        }
+        C2S::SetAdmin { account, admin } if is_admin => {
+            let me = st.conns.get(&id).map(|c| c.account_key.clone()).unwrap_or_default();
+            let Some(a) = guests::by_short(&st.accounts, &account).filter(|a| *a != me) else { return };
+            if let Some(r) = st.accounts.get_mut(&a).filter(|r| !r.removed) {
+                r.admin = admin;
+            }
+            let ids: Vec<u32> = st.conns.values_mut().filter(|c| c.account_key == a && !c.is_local && !c.key.is_empty()).map(|c| {
+                c.is_admin = admin;
+                c.id
+            }).collect();
+            for i in ids {
+                st.member_updated(i);
+            }
+            st.guests_changed();
+        }
+        C2S::SetDoor { approve, address } if is_admin => match guests::clean_address(&address) {
+            Some(address) => {
+                let moved = address != st.book.address;
+                (st.book.approve, st.book.address) = (approve, address);
+                if moved {
+                    st.tell_addrs();
+                }
+                st.guests_changed();
+            }
+            None => st.tell(id, &S2C::Notice { text: "That doesn't look like an address.".into() }),
+        },
         C2S::Shutdown => {
             let local = st.conns.get(&id).map_or(false, |c| c.is_local);
             if is_admin && local {
@@ -945,7 +1689,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
     }
 }
 
-fn begin_upload(st: &mut State, _id: u32, channel: u32, name: &str, text: &str, size: u64) -> Result<Upload, String> {
+fn begin_upload(st: &mut State, channel: u32, name: &str, text: &str, size: u64, emojis: Vec<EmojiRef>) -> Result<Upload, String> {
     let max = st.cfg.max_upload_mb * 1024 * 1024;
     if size > max {
         return Err(format!("Files can be up to {} MB on this host", st.cfg.max_upload_mb));
@@ -970,6 +1714,7 @@ fn begin_upload(st: &mut State, _id: u32, channel: u32, name: &str, text: &str, 
         received: 0,
         channel,
         text: text.chars().take(MAX_TEXT).collect(),
+        emojis,
         name: if name.is_empty() { "file".into() } else { name },
     })
 }
@@ -987,6 +1732,7 @@ fn post_upload(st: &mut State, id: u32, up: Upload) {
     let Some((name, account)) = st.conns.get(&id).map(|c| (c.profile.name.clone(), c.account.clone())) else {
         return;
     };
+    let emojis = st.emojis_for(id, &up.text, up.emojis);
     let msg = ChatMessage {
         id: st.next_msg,
         channel: up.channel,
@@ -1001,6 +1747,8 @@ fn post_upload(st: &mut State, id: u32, up: Upload) {
             name: up.name,
             size: up.size,
         }),
+        emojis,
+        sticker: None,
     };
     st.next_msg += 1;
     st.post(msg);
@@ -1019,7 +1767,7 @@ pub fn web_upload(
     let (id, mut up) = {
         let mut st = state.lock().unwrap();
         let id = *st.tokens.get(token).ok_or("Not signed in")?;
-        (id, begin_upload(&mut st, id, channel, name, text, size)?)
+        (id, begin_upload(&mut st, channel, name, text, size, Vec::new())?)
     };
     let mut buf = vec![0u8; 64 * 1024];
     let mut left = size;
@@ -1050,6 +1798,20 @@ pub fn public_info(state: &Arc<Mutex<State>>) -> String {
         "password": !st.cfg.password.is_empty(),
     })
     .to_string()
+}
+
+/// A look's, emoji's or sticker's picture for a web browser.
+pub fn web_picture(state: &Arc<Mutex<State>>, token: &str, pic: &str) -> Option<Vec<u8>> {
+    let path = {
+        let mut st = state.lock().unwrap();
+        st.tokens.get(token)?;
+        let p = st.picture_path(pic)?;
+        if !p.exists() {
+            st.want_picture(pic, None, None);
+        }
+        p
+    };
+    fs::read(path).ok()
 }
 
 /// Path of a stored file, if the web token is valid.

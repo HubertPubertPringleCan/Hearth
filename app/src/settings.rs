@@ -13,13 +13,54 @@ pub struct SavedServer {
     pub label: String,
     pub addr: String,
     pub password: String,
+    /// The server's picture (see `pictures`), as last seen.
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+/// How to get into a server that asks for keys (see `door`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Door {
+    /// The server's public key. Nothing else is ever accepted at this server's addresses.
+    pub key: String,
+    /// The one-time pass of its code, until it worked.
+    pub pass: Option<String>,
+    /// More places it may be reached at, as told by the server itself.
+    pub addrs: Vec<String>,
 }
 
 /// A soundboard sound: its name and its file in the sounds folder.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SoundClip {
     pub name: String,
+    /// The file that's played: the sound as added, or the cropped part of it.
     pub file: String,
+    /// When cropped: the sound as added, kept so the crop can be changed later.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The part of the original that's used, in seconds (`end` None: to the end).
+    #[serde(default)]
+    pub start: f64,
+    /// Sounds added before 1.0.5 have no `end`: they always stopped after 30 seconds, and
+    /// still do until their crop is changed.
+    #[serde(default = "old_sound_limit")]
+    pub end: Option<f64>,
+}
+
+fn old_sound_limit() -> Option<f64> {
+    Some(30.0)
+}
+
+impl SoundClip {
+    /// Seconds after which playing `file` stops (only sounds from before cropping have this).
+    pub fn limit(&self) -> Option<f32> {
+        if self.source.is_some() {
+            None
+        } else {
+            self.end.map(|e| e as f32)
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -38,6 +79,8 @@ pub struct Settings {
     pub device: String,
     pub profile: Profile,
     pub saved: Vec<SavedServer>,
+    /// Servers that ask for keys, by their address in `saved`.
+    pub doors: HashMap<String, Door>,
     pub quality: Quality,
     pub share_sound: bool,
     pub remember_screen: bool,
@@ -55,12 +98,31 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// Width of the server's channel list, as last dragged.
     pub sidebar_width: f32,
+    /// The channel list is folded to a narrow strip of icons.
+    pub sidebar_collapsed: bool,
+    /// Watching streams: upscale and sharpen them, and make pictures in between, on this computer.
+    pub stream_sharpen: bool,
+    pub stream_smooth: bool,
+    /// Your own custom emojis and stickers, and the standard emojis used last.
+    pub emojis: Vec<crate::proto::CustomEmoji>,
+    pub recent_emojis: Vec<String>,
+    /// Backgrounds may move, and servers may have a look of their own.
+    pub show_effects: bool,
+    pub show_themes: bool,
+    /// Stay connected to every saved server, so going from one to another takes no time.
+    pub stay_connected: bool,
+    /// The setup guide on the home screen is unfolded.
+    pub guide_open: bool,
+    /// What the test person streams.
+    pub test_video: crate::testbot::TestVideo,
     /// Soundboard sounds, in order.
     pub sounds: Vec<SoundClip>,
     /// Soundboard volume, 1.0 = 100 %.
     pub sound_volume: f32,
     /// Hosted servers were set to start with the computer (done once, version 1.0.1).
     pub autostart_set_up: bool,
+    /// The setup page was finished or skipped, or turned out not to be needed.
+    pub setup_done: bool,
     /// Look for new versions and download them by themselves.
     pub auto_update: bool,
     pub restore_token: Option<String>,
@@ -105,6 +167,7 @@ impl Default for Settings {
             device: default_device(),
             profile: Profile { name: default_name(), ..Default::default() },
             saved: Vec::new(),
+            doors: HashMap::new(),
             quality: Quality::default(),
             share_sound: true,
             remember_screen: false,
@@ -117,9 +180,20 @@ impl Default for Settings {
             notify_sound: true,
             close_to_tray: true,
             sidebar_width: SIDEBAR_DEFAULT,
+            sidebar_collapsed: false,
+            stream_sharpen: false,
+            stream_smooth: false,
+            emojis: Vec::new(),
+            recent_emojis: Vec::new(),
+            show_effects: true,
+            show_themes: true,
+            stay_connected: true,
+            guide_open: false,
+            test_video: Default::default(),
             sounds: Vec::new(),
             sound_volume: 0.8,
             autostart_set_up: false,
+            setup_done: false,
             auto_update: true,
             restore_token: None,
             tailnet_login_server: String::new(),
@@ -223,8 +297,25 @@ impl Settings {
             s.label = label.to_string();
             s.password = password.to_string();
         } else {
-            self.saved.push(SavedServer { label: label.to_string(), addr, password: password.to_string() });
+            self.saved.push(SavedServer { label: label.to_string(), addr, password: password.to_string(), icon: None });
         }
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sounds_from_before_cropping_keep_their_30_seconds() {
+        let old: SoundClip = serde_json::from_str(r#"{"name":"Horn","file":"sound-1-0.mp3"}"#).unwrap();
+        assert_eq!(old.limit(), Some(30.0));
+        // A new whole sound plays to its end, also after saving and loading.
+        let new = SoundClip { name: "Song".into(), file: "a.mp3".into(), source: None, start: 0.0, end: None };
+        let back: SoundClip = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!((back.limit(), &back), (None, &new));
+        let cropped = SoundClip { source: Some("a.mp3".into()), start: 60.0, end: Some(95.0), ..new };
+        assert_eq!(cropped.limit(), None);
     }
 }

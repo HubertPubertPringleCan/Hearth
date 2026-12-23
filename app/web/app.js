@@ -18,7 +18,7 @@ const S = {
   ws: null, me: 0, settings: {}, channels: [], members: new Map(), messages: new Map(), token: "",
   admin: false, view: { kind: "text", id: 0 }, unread: new Map(), watching: 0, call: null,
   muted: false, deafened: false, lastHeard: new Map(), uploads: [], uploadShown: 0,
-  frameUrl: null, status: "", streamFps: 0, frames: [],
+  frameUrl: null, status: "", streamFps: 0, frames: [], emojis: [],
 };
 
 // ---------------------------------------------------------------- account
@@ -116,14 +116,16 @@ setInterval(() => send({ type: "Ping", t: Date.now() }), 5000);
 function onJson(m) {
   switch (m.type) {
     case "Welcome":
-      S.me = m.you; S.settings = m.settings; S.channels = m.channels; S.admin = m.is_admin; S.token = m.token;
+      S.me = m.you; S.settings = m.settings; S.channels = m.channels; S.admin = m.is_admin; S.token = m.token; S.emojis = m.emojis || [];
       S.members = new Map(m.members.map((x) => [x.id, x]));
       S.messages = new Map();
       for (const msg of m.history) pushMsg(msg, false);
       S.view = { kind: "text", id: firstText() };
       document.title = m.settings.name + " · Hearth";
       layout();
+      applyLook();
       break;
+    case "Emojis": S.emojis = m.emojis; break;
     case "Rejected": S.rejected = "The host said no: " + m.reason; break;
     case "MemberJoined": case "MemberUpdated":
       S.members.set(m.member.id, m.member);
@@ -142,7 +144,7 @@ function onJson(m) {
       if (!S.channels.find((c) => c.id === S.view.id)) S.view = { kind: "text", id: firstText() };
       renderSide(); renderMain();
       break;
-    case "Settings": S.settings = m.settings; renderSide(); break;
+    case "Settings": S.settings = m.settings; renderSide(); applyLook(); break;
     case "Pong": S.ping = Date.now() - m.t; break;
     case "Notice": toast(m.text); break;
   }
@@ -200,16 +202,103 @@ function notify(msg) {
   }
 }
 
+/// The first letters of a name's words; emojis only count when there's nothing else.
+function initials(name) {
+  const words = name.split(/\s+/).filter(Boolean), letters = words.filter((w) => /^[\p{L}\p{N}]/u.test(w));
+  return (letters.length ? letters : words.slice(0, 1)).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
+}
+
 function avatarHtml(p, size, talking = false) {
   const name = p?.name || "?";
   const color = p?.color ? `rgb(${p.color.join(",")})` : COLORS[[...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length];
   const img = p?.avatar ? `background-image:url(data:image/png;base64,${p.avatar});` : `background-color:${color};`;
-  const ini = p?.avatar ? "" : esc(name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase());
+  const ini = p?.avatar ? "" : esc(initials(name));
   return `<span class="av${talking ? " talking" : ""}" style="width:${size}px;height:${size}px;font-size:${size * 0.38}px;${img}">${ini}</span>`;
 }
 const nameColor = (p) => (p?.color ? `rgb(${p.color.join(",")})` : COLORS[[...(p?.name || "?")].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length]);
 const fmtSize = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + " GB" : n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " bytes");
 const fileUrl = (a) => `/files/${a.file_id}?t=${encodeURIComponent(S.token)}&name=${encodeURIComponent(a.name)}`;
+
+// ---------------------------------------------------------------- custom emojis and stickers
+const isPicture = (id) => /^[0-9a-f]{64}$/.test(id || "");
+const pictureUrl = (id) => `/pictures/${id}?t=${encodeURIComponent(S.token)}`;
+const emojiImg = (e, cls) => `<img class="${cls}" src="${pictureUrl(e.id)}" alt=":${esc(e.name)}:" title=":${esc(e.name)}:">`;
+
+/// The text with the custom emojis it names as pictures.
+function textHtml(m) {
+  const known = new Map((m.emojis || []).filter((e) => isPicture(e.id)).map((e) => [e.name, e]));
+  let named = false, other = false;
+  const html = m.text.split(/(:[A-Za-z0-9_-]+:)/).map((part) => {
+    const e = part.length > 2 && part.startsWith(":") && part.endsWith(":") && known.get(part.slice(1, -1));
+    if (e) { named = true; return emojiImg(e, "emoji"); }
+    if (part.trim()) other = true;
+    return esc(part);
+  }).join("");
+  return `<div class="text${named && !other ? " big" : ""}">${html}</div>`;
+}
+
+/// The server's custom emojis that a text names.
+function emojisIn(text) {
+  const names = new Set((text.match(/:[A-Za-z0-9_-]+:/g) || []).map((n) => n.slice(1, -1)));
+  return S.emojis.filter((e) => !e.sticker && names.has(e.name)).map(({ name, id }) => ({ name, id }));
+}
+
+function emojiPicker(ta) {
+  const old = $("#picker");
+  if (old) { old.remove(); return; }
+  const list = (sticker) => S.emojis.map((e, i) => (!!e.sticker === sticker && isPicture(e.id) ? `<button class="icon" data-i="${i}">${emojiImg(e, sticker ? "sticker" : "emoji")}</button>` : "")).join("");
+  const emojis = list(false), stickers = list(true);
+  $(".composer").insertAdjacentHTML("afterbegin", `<div id="picker">${emojis ? `<div class="section">EMOJIS</div>${emojis}` : ""}${stickers ? `<div class="section">STICKERS</div>${stickers}` : ""}
+    ${emojis || stickers ? "" : `<p class="muted small">This server has no emojis or stickers of its own yet. They're made in the Hearth app.</p>`}</div>`);
+  $("#picker").onclick = (ev) => {
+    const e = S.emojis[ev.target.closest("[data-i]")?.dataset.i];
+    if (!e) return;
+    if (e.sticker) send({ type: "Send", channel: S.view.id, text: `:${e.name}:`, emojis: [], sticker: { name: e.name, id: e.id } });
+    else { ta.setRangeText(`:${e.name}: `, ta.selectionStart, ta.selectionEnd, "end"); ta.focus(); }
+    $("#picker").remove();
+  };
+}
+
+// ---------------------------------------------------------------- the server's look (see ui/theme.rs)
+const WHITE = [255, 255, 255], BLACK = [0, 0, 0];
+const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+const light = (c) => { const [r, g, b] = c.map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const towards = (c, on, least, to) => { for (let k = 0; k <= 1; k += 0.05) { const m = mix(c, to, k); if (contrast(m, on) >= least) return m; } return to; };
+
+function applyLook() {
+  const look = S.settings.look || {}, v = {};
+  let dark = true, main = [0x24, 0x26, 0x2b];
+  if (look.base) {
+    const b = (main = look.base);
+    dark = contrast(WHITE, b) >= contrast(BLACK, b);
+    const best = dark ? WHITE : BLACK, away = dark ? BLACK : WHITE;
+    if (contrast(best, b) < (dark ? 9 : 11)) {
+      Object.assign(v, { rail: mix(b, away, 0.42), side: mix(b, away, 0.22), card: mix(b, away, 0.12), input: mix(b, away, 0.28), hover: mix(b, away, 0.38), text: best, muted: mix(best, b, 0.12) });
+    } else if (dark) {
+      Object.assign(v, { rail: mix(b, BLACK, 0.42), side: mix(b, BLACK, 0.22), card: mix(b, WHITE, 0.045), input: mix(b, WHITE, 0.08), hover: mix(b, WHITE, 0.12) });
+      v.text = towards([0xea, 0xe7, 0xe2], v.hover, 7, WHITE);
+      v.muted = towards(mix(v.text, b, 0.4), v.input, 4.5, WHITE);
+    } else {
+      Object.assign(v, { rail: mix(b, BLACK, 0.14), side: mix(b, BLACK, 0.06), card: mix(b, WHITE, 0.45), input: mix(b, BLACK, 0.055), hover: mix(b, BLACK, 0.1) });
+      v.text = towards([0x20, 0x21, 0x26], v.rail, 7, BLACK);
+      v.muted = towards(mix(v.text, b, 0.4), v.side, 4.5, BLACK);
+    }
+    v.main = b;
+  }
+  if (look.accent || look.base) {
+    const a = look.accent || [0xf0, 0x8a, 0x3c];
+    v.accent = look.base ? towards(a, main, 2.4, dark ? WHITE : BLACK) : a;
+    v["accent-dark"] = mix(main, a, dark ? 0.32 : 0.28);
+    v["on-accent"] = contrast(WHITE, v.accent) >= 2.2 ? WHITE : [0x1a, 0x1a, 0x1e];
+  }
+  const css = document.documentElement.style;
+  for (const k of ["rail", "side", "main", "card", "input", "hover", "text", "muted", "accent", "accent-dark", "on-accent"]) v[k] ? css.setProperty("--" + k, `rgb(${v[k].join(",")})`) : css.removeProperty("--" + k);
+  const veil = `rgba(${main.join(",")},${Math.min(100, look.dim ?? 45) / 100})`;
+  const behind = isPicture(look.picture) ? `url("${pictureUrl(look.picture)}") center / cover`
+    : look.gradient ? `linear-gradient(135deg, rgb(${look.gradient[0].join(",")}), rgb(${look.gradient[1].join(",")}))` : "";
+  css.setProperty("--backdrop", behind ? `linear-gradient(${veil}, ${veil}), ${behind}` : "none");
+}
 
 function messageHtml(m, prev) {
   const grouped = prev && prev.author_name === m.author_name && m.time - prev.time < 300;
@@ -225,7 +314,7 @@ function messageHtml(m, prev) {
   }
   return `<div class="msg${grouped ? " grouped" : ""}">${grouped ? `<span style="width:40px;flex:none"></span>` : avatarHtml(p, 40)}
     <div class="body">${grouped ? "" : `<span class="name" style="color:${nameColor(p)}">${esc(m.author_name)}</span><span class="time">${t.toLocaleString([], { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" })}</span>`}
-    ${m.text ? `<div class="text">${esc(m.text)}</div>` : ""}${att}</div></div>`;
+    ${isPicture(m.sticker?.id) ? emojiImg(m.sticker, "sticker") : m.text ? textHtml(m) : ""}${att}</div></div>`;
 }
 
 function renderMessages(box, channel) {
@@ -348,14 +437,15 @@ function renderMain() {
     }
     main.innerHTML = top + stage + `<div class="messages" id="messages"></div>
       <div class="composer"><div id="upl"></div><div class="box"><button class="icon" id="attach" title="Send files">＋</button>
-      <textarea id="text" rows="1" placeholder="Message ${isCall ? "the call" : "#" + esc(ch?.name || "")}"></textarea><button class="accent" id="sendbtn">Send</button></div>
+      <textarea id="text" rows="1" placeholder="Message ${isCall ? "the call" : "#" + esc(ch?.name || "")}"></textarea><button class="icon" id="emojis" title="Emojis and stickers">😊</button><button class="accent" id="sendbtn">Send</button></div>
       <input type="file" id="file" multiple class="hidden"></div>`;
     renderMessages($("#messages"), S.view.id);
     const ta = $("#text");
-    const doSend = () => { const t = ta.value.trim(); if (t) send({ type: "Send", channel: S.view.id, text: t }); ta.value = ""; ta.style.height = ""; };
+    const doSend = () => { const t = ta.value.trim(); if (t) send({ type: "Send", channel: S.view.id, text: t, emojis: emojisIn(t) }); ta.value = ""; ta.style.height = ""; };
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); } };
     ta.oninput = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
     $("#sendbtn").onclick = doSend;
+    $("#emojis").onclick = () => emojiPicker(ta);
     $("#attach").onclick = () => $("#file").click();
     $("#file").onchange = (e) => { for (const f of e.target.files) upload(f, S.view.id); e.target.value = ""; };
     main.querySelectorAll("[data-watch]").forEach((el) => (el.onclick = () => watch(+el.dataset.watch)));

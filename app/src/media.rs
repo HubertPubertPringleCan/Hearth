@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
@@ -204,7 +205,13 @@ fn spawn_pipeline_ex(
     let mut argv = gst_tool("gst-launch-1.0", fd3.is_some(), on_host)
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "GStreamer is not installed"))?;
     // Pipelines with OpenGL steps run on whichever GL platform gives real pictures here.
-    let env: Vec<(String, String)> = if pipeline.contains("glupload") { gl_env_for_pipelines() } else { Vec::new() };
+    let mut env: Vec<(String, String)> = if pipeline.contains("glupload") { gl_env_for_pipelines() } else { Vec::new() };
+    // The gameplay clip (the only VP9 here): graphics chips built into processors were picked to
+    // decode it and barely reach 60 pictures a second in 4K (63 measured, against 230 for this
+    // one), which made the test stream uneven.
+    if pipeline.contains("decodebin") {
+        env.push(("GST_PLUGIN_FEATURE_RANK".into(), "vp9dec:MAX".into()));
+    }
     if argv[0] == "flatpak-spawn" {
         for (k, v) in &env {
             argv.insert(1, format!("--env={k}={v}"));
@@ -598,6 +605,24 @@ fn sender_pipeline(target: &str, kind: &EncoderKind, w: u32, h: u32, q: &Quality
     )
 }
 
+/// The gameplay clip, written to the program's input, encoded like a real screen share. It's
+/// larger than most streams, so it's shrunk the same way a screen is.
+pub fn spawn_test_clip(kind: &EncoderKind, q: &Quality, (w, h): (u32, u32)) -> std::io::Result<Child> {
+    let rate = format!("videorate ! video/x-raw,framerate={}/1", q.fps.max(1));
+    let pipe = format!(
+        "fdsrc fd=0 blocksize=262144 ! qtdemux ! decodebin ! video/x-raw ! {rate} ! videoconvertscale n-threads={t} \
+         ! video/x-raw,format=NV12,width={w},height={h},pixel-aspect-ratio=1/1 ! queue max-size-buffers=6 max-size-bytes=0 max-size-time=0 \
+         ! clocksync ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au \
+         ! fdsink fd=1 sync=false async=false",
+        // Shrunk before the clock lets each picture go: that takes a varying few milliseconds from
+        // 4K, and after the clock it made the pictures arrive unevenly.
+        t = threads(),
+        enc = encoder_part(kind, w, h, q),
+    );
+    let log = crate::settings::config_dir().join("test-clip.log");
+    spawn_pipeline_logged(&pipe, None, true, true, Some(&log))
+}
+
 /// A moving test picture, encoded like a real screen share (used by the test person).
 pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality, (w, h): (u32, u32)) -> std::io::Result<Child> {
     let pipe = format!(
@@ -635,8 +660,8 @@ fn encoder_order(q: &Quality, caps: &Capabilities, shrinking: bool) -> Vec<Encod
     order
 }
 
-pub fn pick_encoder(q: &Quality, caps: &Capabilities) -> Option<EncoderKind> {
-    encoder_order(q, caps, false).into_iter().next()
+pub fn pick_encoder(q: &Quality, caps: &Capabilities, shrinking: bool) -> Option<EncoderKind> {
+    encoder_order(q, caps, shrinking).into_iter().next()
 }
 
 // ---------------------------------------------------------------- H.264 chunking
@@ -1191,6 +1216,31 @@ pub struct VideoFrame {
     times: VecDeque<Instant>,
 }
 
+impl VideoFrame {
+    /// When the newest picture was decoded.
+    pub fn arrived(&self) -> Option<Instant> {
+        self.times.back().copied()
+    }
+
+    /// One picture on its own (for checks).
+    pub fn still(nv12: Vec<u8>, width: u32, height: u32, seq: u64) -> Self {
+        VideoFrame { nv12, width, height, seq, fps: 0.0, kbps_in: 0.0, fps_received: 0.0, lost: 0, times: VecDeque::new() }
+    }
+}
+
+/// HEARTH_TEST_TIMES=FILE: write down when each picture is received, decoded and drawn (for finding
+/// stutter): a letter, microseconds and a number per line.
+pub fn trace(kind: char, n: u64) {
+    static OUT: std::sync::OnceLock<Option<(Instant, Mutex<std::io::BufWriter<std::fs::File>>)>> = std::sync::OnceLock::new();
+    let out = OUT.get_or_init(|| {
+        let f = std::fs::File::create(std::env::var_os("HEARTH_TEST_TIMES")?).ok()?;
+        Some((Instant::now(), Mutex::new(std::io::BufWriter::with_capacity(256, f))))
+    });
+    if let Some((start, f)) = out {
+        let _ = writeln!(f.lock().unwrap(), "{kind} {} {n}", start.elapsed().as_micros());
+    }
+}
+
 /// Bytes in one NV12 picture of an even width and height.
 pub fn nv12_size(w: u32, h: u32) -> usize {
     (w as usize * h as usize) * 3 / 2
@@ -1206,16 +1256,41 @@ pub struct VideoDecoder {
     pub height: u32,
     #[allow(dead_code)]
     pub decoder: &'static str,
+    /// The window showing this stream, when it has its own (else the main one).
+    pub wake: Arc<Mutex<Option<egui::ViewportId>>>,
     bytes_in: Arc<AtomicU64>,
     pics_in: Arc<AtomicU64>,
     lost: Arc<AtomicU64>,
     started: Instant,
 }
 
+/// Decoders to try, best first, with their settings.
+///
+/// Left alone, the graphics cards' decoders wait for 6 to 8 pictures in case some arrive out of
+/// order. Hearth's streams never have that, and at every key frame (each two seconds) the wait
+/// starts over: the picture froze for 90 ms at 60 fps and 230 ms at 30 fps, then hurried to catch
+/// up. "normal" with no display delay hands out each picture as soon as it's decoded. Plain
+/// settings follow in case an older driver or GStreamer doesn't know these.
+fn decoder_order(works: &[&'static str]) -> Vec<&'static str> {
+    let mut order = Vec::new();
+    for d in works {
+        match *d {
+            "nvh264dec" => order.push("nvh264dec compliance=normal max-display-delay=0"),
+            "vah264dec" => order.push("vah264dec compliance=normal"),
+            _ => {}
+        }
+        order.push(*d);
+    }
+    if order.is_empty() {
+        order.push("avdec_h264");
+    }
+    order
+}
+
 impl VideoDecoder {
     pub fn new(width: u32, height: u32, attempt: usize, ctx: egui::Context) -> Result<Self, String> {
         let caps = capabilities().ok_or("Still checking this computer's video support")?;
-        let decs = if caps.decoders.is_empty() { vec!["avdec_h264"] } else { caps.decoders.clone() };
+        let decs = decoder_order(&caps.decoders);
         let decoder = decs[attempt.min(decs.len() - 1)];
         let (w, h) = (width.max(2) & !1, height.max(2) & !1);
         // The hardware decoders already give NV12 at the stream's size, so the conversion step
@@ -1249,6 +1324,7 @@ impl VideoDecoder {
         let bytes_in = Arc::new(AtomicU64::new(0));
         let pics_in = Arc::new(AtomicU64::new(0));
         let lost = Arc::new(AtomicU64::new(0));
+        let wake: Arc<Mutex<Option<egui::ViewportId>>> = Arc::default();
         {
             let alive = alive.clone();
             std::thread::spawn(move || {
@@ -1264,7 +1340,7 @@ impl VideoDecoder {
             let alive = alive.clone();
             let frame = frame.clone();
             let bytes_in = bytes_in.clone();
-            let (pics_in, lost) = (pics_in.clone(), lost.clone());
+            let (pics_in, lost, wake) = (pics_in.clone(), lost.clone(), wake.clone());
             std::thread::spawn(move || {
                 let size = nv12_size(w, h);
                 let mut buf = vec![0u8; size];
@@ -1278,6 +1354,7 @@ impl VideoDecoder {
                         buf = vec![0u8; size];
                     }
                     f.seq += 1;
+                    trace('d', f.seq);
                     let now = Instant::now();
                     f.times.push_back(now);
                     while f.times.front().map_or(false, |t| now.duration_since(*t) > Duration::from_secs(1)) {
@@ -1304,8 +1381,12 @@ impl VideoDecoder {
                             ));
                         }
                     }
+                    let first = f.seq == 1;
                     drop(f);
-                    ctx.request_repaint();
+                    match *wake.lock().unwrap() {
+                        Some(id) if !first => ctx.request_repaint_of(id),
+                        _ => ctx.request_repaint(),
+                    }
                 }
                 alive.store(false, Ordering::Relaxed);
                 ctx.request_repaint();
@@ -1320,6 +1401,7 @@ impl VideoDecoder {
             width: w,
             height: h,
             decoder,
+            wake,
             bytes_in,
             pics_in,
             lost,
@@ -1330,6 +1412,7 @@ impl VideoDecoder {
     /// Hand one received picture to the decoder. Pictures that can't be decoded yet are skipped.
     pub fn push(&self, key: bool, data: &[u8]) {
         self.pics_in.fetch_add(1, Ordering::Relaxed);
+        trace(if key { 'K' } else { 'r' }, data.len() as u64);
         if self.need_key.load(Ordering::Relaxed) {
             if !key {
                 self.lost.fetch_add(1, Ordering::Relaxed);
@@ -1386,12 +1469,16 @@ pub fn play_chime() {
     });
 }
 
-/// Longest soundboard sound, in seconds; longer files are cut.
-pub const SOUND_MAX_SECONDS: usize = 30;
+/// Samples per second of soundboard sound (mono, 16-bit), as calls carry it.
+pub const SOUND_RATE: u64 = 48_000;
+/// One waveform value per this many samples (5 ms).
+pub const WAVE_STEP: u64 = 240;
+/// Longest recording the crop editor opens, in seconds.
+pub const SOURCE_MAX_SECONDS: u64 = crate::grab::LONGEST;
 
-/// A soundboard file decoded to what calls carry: 48 kHz mono 16-bit, at most
-/// [`SOUND_MAX_SECONDS`]. Any format GStreamer can play works (MP3, WAV, OGG, Opus, FLAC, M4A…).
-pub fn decode_sound(path: &std::path::Path) -> Result<Vec<i16>, String> {
+/// Read a sound file as 48 kHz mono 16-bit, handing it out in pieces until `each` says stop.
+/// Any format GStreamer can play works (MP3, WAV, OGG, Opus, FLAC, M4A…).
+fn read_sound(path: &std::path::Path, mut each: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
     let loc = path.to_string_lossy();
     if loc.chars().any(char::is_whitespace) {
         return Err("the sound's folder has a space in its name".into());
@@ -1407,36 +1494,224 @@ pub fn decode_sound(path: &std::path::Path) -> Result<Vec<i16>, String> {
     )
     .map_err(|e| e.to_string())?;
     let mut out = child.stdout.take().unwrap();
-    let max = SOUND_MAX_SECONDS * 48_000 * 2;
-    let mut bytes = Vec::new();
     let mut buf = vec![0u8; 64 * 1024];
-    while bytes.len() < max {
+    let mut total = 0;
+    loop {
         match out.read(&mut buf) {
             Ok(0) | Err(_) => break,
-            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Ok(n) => {
+                total += n;
+                if !each(&buf[..n]) {
+                    break;
+                }
+            }
         }
     }
     let _ = child.kill();
     let _ = child.wait();
-    bytes.truncate(max);
-    if bytes.len() < 960 {
+    if total < 960 {
         return Err(sound_error("soundboard-decode").unwrap_or_else(|| "it isn't a sound file Hearth can play".into()));
     }
-    Ok(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
+    Ok(())
 }
 
-/// Play a soundboard file on this computer only (the settings page's ▶).
-pub fn preview_sound(path: &std::path::Path, volume: f32) -> std::io::Result<Child> {
-    spawn_sound(
-        &format!(
-            "filesrc location={} ! decodebin ! audioconvert ! audioresample ! volume volume={:.2} ! pulsesink",
-            path.to_string_lossy(),
-            volume.clamp(0.0, 2.0)
-        ),
-        false,
-        false,
-        "soundboard-preview",
-    )
+/// A soundboard file, decoded; with `max_seconds`, only its beginning.
+pub fn decode_sound(path: &std::path::Path, max_seconds: Option<f32>) -> Result<Vec<i16>, String> {
+    let max = max_seconds.map_or(usize::MAX, |s| (s.max(0.0) as f64 * SOUND_RATE as f64) as usize * 2);
+    let mut bytes = Vec::new();
+    read_sound(path, |b| {
+        bytes.extend_from_slice(b);
+        bytes.len() < max
+    })?;
+    bytes.truncate(max);
+    Ok(to_samples(&bytes))
+}
+
+fn to_samples(bytes: &[u8]) -> Vec<i16> {
+    bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
+}
+
+/// A recording open in the crop editor: unpacked into a temporary file, so any part of it plays
+/// (and saves) at once however long it is. The file goes away with it.
+pub struct Unpacked {
+    file: PathBuf,
+    /// Loudness of each [`WAVE_STEP`] samples, 0..255.
+    pub wave: Vec<u8>,
+    pub samples: u64,
+}
+
+impl Unpacked {
+    pub fn seconds(&self) -> f64 {
+        self.samples as f64 / SOUND_RATE as f64
+    }
+
+    /// The part from `start` to `end` seconds.
+    pub fn part(&self, start: f64, end: f64) -> Result<Vec<i16>, String> {
+        use std::io::{Seek, SeekFrom};
+        let at = |s: f64| ((s.max(0.0) * SOUND_RATE as f64).round() as u64).min(self.samples);
+        let (a, b) = (at(start), at(end));
+        let mut f = std::fs::File::open(&self.file).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start(a * 2)).map_err(|e| e.to_string())?;
+        let mut bytes = vec![0u8; (b.saturating_sub(a) * 2) as usize];
+        f.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(to_samples(&bytes))
+    }
+}
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+/// Unpack a sound file for the crop editor and measure its waveform.
+pub fn unpack_sound(path: &std::path::Path) -> Result<Unpacked, String> {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("hearth");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("crop-{}-{}.pcm", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let mut out = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&file).map_err(|e| e.to_string())?);
+    // From here on, dropping `u` removes the file again.
+    let mut u = Unpacked { file, wave: Vec::new(), samples: 0 };
+    let (mut peak, mut in_step, mut odd, mut problem) = (0u16, 0u64, None::<u8>, None);
+    read_sound(path, |b| {
+        if let Err(e) = out.write_all(b) {
+            problem = Some(format!("there's no room to open it ({e})"));
+            return false;
+        }
+        for &x in b {
+            let Some(lo) = odd.take() else {
+                odd = Some(x);
+                continue;
+            };
+            peak = peak.max(i16::from_le_bytes([lo, x]).unsigned_abs());
+            u.samples += 1;
+            in_step += 1;
+            if in_step == WAVE_STEP {
+                u.wave.push((peak >> 7).min(255) as u8);
+                (peak, in_step) = (0, 0);
+            }
+        }
+        if u.samples > SOURCE_MAX_SECONDS * SOUND_RATE {
+            problem = Some(format!("it's longer than {} hours", SOURCE_MAX_SECONDS / 3600));
+        }
+        problem.is_none()
+    })?;
+    if in_step > 0 {
+        u.wave.push((peak >> 7).min(255) as u8);
+    }
+    if let Err(e) = out.flush() {
+        problem.get_or_insert(format!("there's no room to open it ({e})"));
+    }
+    match problem {
+        Some(p) => Err(p),
+        None => Ok(u),
+    }
+}
+
+/// Remove unpacked recordings a crash left behind.
+pub fn clear_old_unpacked() {
+    let Some(dir) = dirs::cache_dir().map(|d| d.join("hearth")) else { return };
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > Duration::from_secs(24 * 3600));
+        if name.starts_with("crop-") && name.ends_with(".pcm") && old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Soften the first and last 5 ms, so a cut in the middle of a sound doesn't click.
+pub fn soften_edges(pcm: &mut [i16], front: bool, back: bool) {
+    let n = 240.min(pcm.len() / 2);
+    let len = pcm.len();
+    for i in 0..n {
+        let g = i as f32 / n as f32;
+        if front {
+            pcm[i] = (pcm[i] as f32 * g) as i16;
+        }
+        if back {
+            pcm[len - 1 - i] = (pcm[len - 1 - i] as f32 * g) as i16;
+        }
+    }
+}
+
+/// Save samples as a WAV file.
+pub fn write_wav(path: &std::path::Path, pcm: &[i16]) -> std::io::Result<()> {
+    let data = (pcm.len() * 2) as u32;
+    let rate = SOUND_RATE as u32;
+    let mut b = Vec::with_capacity(44 + pcm.len() * 2);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    b.extend_from_slice(&1u16.to_le_bytes()); // mono
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * 2).to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    for s in pcm {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    std::fs::write(path, b)
+}
+
+/// A sound playing on this computer only (listening in the settings and the crop editor).
+pub struct SoundPlayer {
+    child: Arc<Mutex<Child>>,
+    started: Instant,
+    seconds: f64,
+    done: Arc<AtomicBool>,
+}
+
+impl SoundPlayer {
+    pub fn start(pcm: Arc<Vec<i16>>, volume: f32) -> std::io::Result<Self> {
+        let mut child = spawn_sound(
+            "fdsrc fd=0 blocksize=3840 ! rawaudioparse use-sink-caps=false format=pcm pcm-format=s16le sample-rate=48000 num-channels=1 \
+             ! audioconvert ! audioresample ! pulsesink buffer-time=100000 latency-time=20000",
+            true,
+            false,
+            "soundboard-preview",
+        )?;
+        let mut pipe = child.stdin.take().unwrap();
+        let seconds = pcm.len() as f64 / SOUND_RATE as f64;
+        let child = Arc::new(Mutex::new(child));
+        let done = Arc::new(AtomicBool::new(false));
+        let (c2, d2, v) = (child.clone(), done.clone(), volume.clamp(0.0, 2.0));
+        std::thread::spawn(move || {
+            for part in pcm.chunks(1920) {
+                let bytes: Vec<u8> = part.iter().flat_map(|s| ((*s as f32 * v) as i32).clamp(-32768, 32767).to_le_bytes()[..2].to_vec()).collect();
+                if pipe.write_all(&bytes).is_err() {
+                    break;
+                }
+            }
+            drop(pipe);
+            // Let the speakers finish what they've been given.
+            while let Ok(None) = c2.lock().unwrap().try_wait() {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            d2.store(true, Ordering::Relaxed);
+        });
+        Ok(Self { child, started: Instant::now(), seconds, done })
+    }
+
+    pub fn finished(&self) -> bool {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    /// Seconds played so far (about: the speakers run a little behind).
+    pub fn position(&self) -> f64 {
+        (self.started.elapsed().as_secs_f64() - 0.12).clamp(0.0, self.seconds)
+    }
+}
+
+impl Drop for SoundPlayer {
+    fn drop(&mut self) {
+        let _ = self.child.lock().unwrap().kill();
+    }
 }
 
 /// What this computer is playing (for sharing a screen's sound).
@@ -1944,6 +2219,7 @@ pub fn capture_lab(file: &str, secs: u64) {
 
 #[cfg(test)]
 mod tests {
+    use super::{decode_sound, soften_edges, unpack_sound, write_wav};
     use super::NalChunker;
 
     fn nal(kind: u8, len: usize) -> Vec<u8> {
@@ -1953,6 +2229,53 @@ mod tests {
     }
 
     /// The AMD encoder's stream: delimiter, settings, key slice, then delimiter + slice + filler.
+    /// Needs GStreamer: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn sounds_unpack_and_crop_exactly() {
+        let dir = std::env::temp_dir().join(format!("hearth-crop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two seconds: quiet, then a tone from 0.5 s to 1.5 s.
+        let tone: Vec<i16> = (0..96_000)
+            .map(|i| if (24_000..72_000).contains(&i) { ((i as f32 * 0.06).sin() * 20_000.0) as i16 } else { 0 })
+            .collect();
+        let wav = dir.join("tone.wav");
+        write_wav(&wav, &tone).unwrap();
+        let u = unpack_sound(&wav).unwrap();
+        assert_eq!(u.samples, 96_000);
+        assert_eq!(u.wave.len(), 400);
+        assert!(u.wave[..99].iter().all(|w| *w == 0) && u.wave[101..299].iter().all(|w| *w > 140) && u.wave[301..].iter().all(|w| *w == 0));
+        assert_eq!(u.part(0.25, 0.75).unwrap(), tone[12_000..36_000]);
+        assert_eq!(u.part(1.9, 99.0).unwrap().len(), 4_800);
+        assert_eq!(decode_sound(&wav, None).unwrap(), tone);
+        assert_eq!(decode_sound(&wav, Some(0.5)).unwrap().len(), 24_000);
+        let file = u.file.clone();
+        assert!(file.exists());
+        drop(u);
+        assert!(!file.exists());
+        std::fs::write(dir.join("not-sound.mp3"), b"hello").unwrap();
+        assert!(unpack_sound(&dir.join("not-sound.mp3")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn decoders_never_wait_for_reordering_and_have_a_plain_fallback() {
+        let o = super::decoder_order(&["nvh264dec", "avdec_h264"]);
+        assert_eq!(o, ["nvh264dec compliance=normal max-display-delay=0", "nvh264dec", "avdec_h264"]);
+        assert_eq!(super::decoder_order(&["vah264dec"]), ["vah264dec compliance=normal", "vah264dec"]);
+        assert_eq!(super::decoder_order(&[]), ["avdec_h264"]);
+    }
+
+    #[test]
+    fn cut_edges_are_softened() {
+        let mut p = vec![10_000i16; 1000];
+        soften_edges(&mut p, true, false);
+        assert!(p[0] == 0 && p[500] == 10_000 && p[999] == 10_000);
+        soften_edges(&mut p, false, true);
+        assert_eq!(p[999], 0);
+        soften_edges(&mut [], true, true);
+    }
+
     #[test]
     fn filler_and_delimiters_make_no_extra_pictures() {
         let mut stream = Vec::new();

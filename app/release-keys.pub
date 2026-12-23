@@ -1,0 +1,3 @@
+# Hearth only installs updates signed with one of these keys (public halves; safe to share).
+# The secret half never leaves the maker's computer: see tools/publish.sh.
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJDcaUVHp+ghg1R3MvMILleTmt/QZav42dwCDFLO1TOB hearth releases
