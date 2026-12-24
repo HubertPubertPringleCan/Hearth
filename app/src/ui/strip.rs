@@ -22,10 +22,12 @@ struct Tool {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
+    Camera,
     Mic,
     Deafen,
     /// Draws itself (it has its own menu).
     Soundboard,
+    Music,
     Share,
     StopShare,
     /// The screen picker is open.
@@ -169,9 +171,9 @@ impl HearthApp {
                     }
                     for m in members.values().filter(|m| m.call == Some(ch.id)) {
                         let level = self.talk_level(&client, m.id, me);
-                        let state = if m.deafened { " (deafened)" } else if m.muted { " (muted)" } else { "" };
+                        let state = if m.device == crate::music::DEVICE { "" } else if m.deafened { " (deafened)" } else if m.muted { " (muted)" } else { "" };
                         let resp = self.avatar(ui, &m.profile, 32.0, level).on_hover_text(format!("{}{state}", m.name()));
-                        if m.deafened || m.muted {
+                        if (m.deafened || m.muted) && m.device != crate::music::DEVICE {
                             let c = resp.rect.right_bottom() - vec2(4.0, 4.0);
                             ui.painter().circle_filled(c, 8.5, c_side());
                             ui.painter().text(c, Align2::CENTER_CENTER, if m.deafened { "🎧" } else { "🔇" }, FontId::proportional(11.0), C_LIVE);
@@ -213,6 +215,10 @@ impl HearthApp {
             call.push(Tool { on: self.muted, ..tool(mic.0, mic.1, Act::Mic) });
             call.push(Tool { on: self.deafened, ..tool("🎧", if self.deafened { "Undeafen" } else { "Deafen (hear nothing)" }, Act::Deafen) });
             call.push(tool("🎵", "", Act::Soundboard));
+            if !client.is_dm() {
+                call.push(Tool { on: self.music_win.open, ..tool("🎶", "Music: play songs from YouTube to everyone in the call", Act::Music) });
+            }
+            call.push(Tool { on: self.cam.on, ..tool("📷", if self.cam.on { "Turn your camera off" } else { "Show your camera to the call" }, Act::Camera) });
             match self.share.as_ref().map(|s| s.phase()) {
                 Some(SharePhase::Live) => {
                     call.push(Tool { fill: Some(C_LIVE), ..tool("⏹", "Stop sharing your screen", Act::StopShare) });
@@ -286,13 +292,13 @@ impl HearthApp {
         let Some(act) = act else { return };
         match act {
             Act::Mic => {
-                self.muted = !self.muted;
-                client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
+                self.toggle_mute(client);
             }
             Act::Deafen => {
-                self.deafened = !self.deafened;
-                client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
+                self.toggle_deafen(client);
             }
+            Act::Camera => self.toggle_camera(),
+            Act::Music => self.music_win.open = !self.music_win.open,
             Act::StopShare | Act::CancelShare => {
                 if let Some(s) = self.share.take() {
                     s.stop();

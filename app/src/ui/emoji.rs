@@ -114,6 +114,8 @@ pub(super) enum Field {
     Status,
     About,
     Composer(u32),
+    /// Something worn on camera.
+    Prop(usize),
 }
 
 impl Field {
@@ -123,6 +125,7 @@ impl Field {
             Field::Status => Id::unique("profile-status"),
             Field::About => Id::unique("profile-about"),
             Field::Composer(ch) => Id::unique(("composer-text", *ch)),
+            Field::Prop(i) => Id::unique(("camera-prop", *i)),
         }
     }
 }
@@ -259,6 +262,20 @@ impl HearthApp {
         }
     }
 
+    pub(super) fn open_picker(&mut self, field: Field, at: egui::Pos2) {
+        self.picker = Some(Picker { field, at, search: String::new(), stickers: false, fresh: true });
+    }
+
+    /// Wear it on camera.
+    fn wear(&mut self, i: usize, what: String) {
+        let props = &mut self.settings.camera.props;
+        match props.get_mut(i) {
+            Some(p) => p.what = what,
+            None => props.push(crate::camera::Prop { what, spot: crate::camera::Spot::Face, ..Default::default() }),
+        }
+        self.settings.save();
+    }
+
     /// Put something into a text box, where the cursor is.
     pub(super) fn insert(&mut self, ctx: &egui::Context, field: Field, what: &str) {
         let (text, max) = match field {
@@ -266,6 +283,7 @@ impl HearthApp {
             Field::Status => (&mut self.profile_draft.status, MAX_STATUS),
             Field::About => (&mut self.profile_draft.about, MAX_ABOUT),
             Field::Composer(_) => (&mut self.composer, 4000),
+            Field::Prop(i) => return self.wear(i, what.to_string()),
         };
         let count = text.chars().count();
         if count + what.chars().count() > max {
@@ -418,6 +436,12 @@ impl HearthApp {
         }
         let shift = ctx.input(|i| i.modifiers.shift);
         match picked {
+            Some(Cell::Custom(e)) if matches!(p.field, Field::Prop(_)) => {
+                if let Field::Prop(i) = p.field {
+                    self.wear(i, format!("pic:{}", e.id));
+                }
+                close = true;
+            }
             Some(Cell::Standard(e)) => {
                 self.insert(ctx, p.field, e.text);
                 self.settings.recent_emojis.retain(|t| t != e.text);

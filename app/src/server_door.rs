@@ -67,7 +67,7 @@ impl Srv {
         let s = self.outside();
         let (r, w) = door::enter(s.try_clone().unwrap(), id, key, pass).map_err(|_| "silence".to_string())?;
         s.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
-        let mut g = Guest { r: Box::new(r), w: Box::new(w), sock: s, id: 0, admin: false };
+        let mut g = Guest { r: Box::new(r), w: Box::new(w), sock: s, id: 0, admin: false, cams: Vec::new() };
         g.hello(number)?;
         Ok(g)
     }
@@ -87,6 +87,7 @@ fn hello(number: &str) -> C2S {
         device: "pc".into(),
         contact: None,
         local_key: String::new(),
+        helper: false,
     }
 }
 
@@ -96,9 +97,23 @@ struct Guest {
     sock: TcpStream,
     id: u32,
     admin: bool,
+    /// The last byte of each camera picture that came.
+    cams: Vec<u8>,
 }
 
 impl Guest {
+    fn raw(&mut self, kind: u8, body: &[u8]) {
+        let _ = self.w.write_all(&encode_packet(kind, &[body]));
+    }
+
+    /// Camera pictures that came since last time (they may arrive after what was said later).
+    fn cameras(&mut self) -> Vec<u8> {
+        self.settle();
+        std::thread::sleep(Duration::from_millis(40));
+        self.settle();
+        std::mem::take(&mut self.cams)
+    }
+
     fn say(&mut self, m: &C2S) {
         let _ = self.w.write_all(&encode_json(m));
     }
@@ -108,6 +123,9 @@ impl Guest {
             let (kind, b) = read_packet(&mut self.r).ok()?;
             if kind == KIND_JSON {
                 return Some(serde_json::from_slice(&b).unwrap());
+            }
+            if kind == KIND_CAMERA {
+                self.cams.extend(b.last());
             }
         }
     }
@@ -236,7 +254,7 @@ fn codes_devices_and_removal() {
     // Nor without a key, over a private network.
     let mut plain = TcpStream::connect(("127.0.0.1", crate::mesh::mesh_port(s.port))).unwrap();
     let C2S::Hello { profile, version, account, device, contact, local_key, .. } = hello(ANN) else { unreachable!() };
-    plain.write_all(&encode_json(&C2S::Hello { profile, password: "pw".into(), version, account, device, contact, local_key })).unwrap();
+    plain.write_all(&encode_json(&C2S::Hello { profile, password: "pw".into(), version, account, device, contact, local_key, helper: false })).unwrap();
     let (_, b) = read_packet(&mut plain).unwrap();
     assert!(String::from_utf8_lossy(&b).contains("only gets in from its own devices"));
     // Knowing the local secret is no use through that entrance either.
@@ -285,8 +303,8 @@ fn a_copied_number_isnt_the_host() {
     let hi = |port: u16, proof: &str| {
         let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let C2S::Hello { profile, version, account, device, contact, .. } = hello(ANN) else { unreachable!() };
-        c.write_all(&encode_json(&C2S::Hello { profile, password: "pw".into(), version, account, device, contact, local_key: proof.into() })).unwrap();
-        let mut g = Guest { r: Box::new(c.try_clone().unwrap()), w: Box::new(c.try_clone().unwrap()), sock: c, id: 0, admin: false };
+        c.write_all(&encode_json(&C2S::Hello { profile, password: "pw".into(), version, account, device, contact, local_key: proof.into(), helper: false })).unwrap();
+        let mut g = Guest { r: Box::new(c.try_clone().unwrap()), w: Box::new(c.try_clone().unwrap()), sock: c, id: 0, admin: false, cams: Vec::new() };
         g.until(|m| if let S2C::Welcome { is_admin, .. } = m { Some(is_admin) } else { None }).unwrap()
     };
     let proof = std::fs::read_to_string(s.dir.join("local.key")).unwrap();
@@ -297,8 +315,8 @@ fn a_copied_number_isnt_the_host() {
     // Nor may someone with just the number make a device code for that account, which would be host.
     let mut c = TcpStream::connect(("127.0.0.1", crate::mesh::mesh_port(s.port))).unwrap();
     let C2S::Hello { profile, version, account, device, contact, .. } = hello(ANN) else { unreachable!() };
-    c.write_all(&encode_json(&C2S::Hello { profile, password: "pw".into(), version, account, device, contact, local_key: String::new() })).unwrap();
-    let mut eve = Guest { r: Box::new(c.try_clone().unwrap()), w: Box::new(c.try_clone().unwrap()), sock: c, id: 0, admin: false };
+    c.write_all(&encode_json(&C2S::Hello { profile, password: "pw".into(), version, account, device, contact, local_key: String::new(), helper: false })).unwrap();
+    let mut eve = Guest { r: Box::new(c.try_clone().unwrap()), w: Box::new(c.try_clone().unwrap()), sock: c, id: 0, admin: false, cams: Vec::new() };
     eve.say(&C2S::MakeDeviceCode { account: None });
     assert!(!eve.settle().iter().any(|m| matches!(m, S2C::Code { .. })), "a device code for a bare number");
     // An ordinary code doesn't make its holder the host either; one made for admins does.
@@ -325,7 +343,7 @@ fn waiting_for_an_admins_yes() {
         let sock = s.outside();
         let (r, w) = door::enter(sock.try_clone().unwrap(), &id, &key, Some(&p)).unwrap();
         sock.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
-        let mut g = Guest { r: Box::new(r), w: Box::new(w), sock, id: 0, admin: false };
+        let mut g = Guest { r: Box::new(r), w: Box::new(w), sock, id: 0, admin: false, cams: Vec::new() };
         assert_eq!(g.hello(number).unwrap_err(), "waiting");
         // Nothing said while waiting counts, and nothing is told.
         g.say(&C2S::Send { channel: 1, text: "let me in".into(), emojis: vec![], sticker: None });
@@ -348,4 +366,109 @@ fn waiting_for_an_admins_yes() {
             assert_eq!(s.join(&id, &key, None, number).err().unwrap(), "silence");
         }
     }
+}
+
+#[test]
+fn a_music_player_is_nobody_and_viewers_are_announced() {
+    let s = Srv::start(7879);
+    let (key, pass) = s.code(true);
+    let pc = s.device("ann");
+    let mut ann = s.join(&pc, &key, Some(&pass), ANN).unwrap();
+    let (_, bens) = s.code(false);
+    let mut ben = s.join(&s.device("ben"), &key, Some(&bens), BEN).unwrap();
+
+    // It comes in with Ann's key, but isn't Ann: no rights, no account, and her profile stays.
+    let line = s.outside();
+    let (r, w) = door::enter(line.try_clone().unwrap(), &pc, &key, None).unwrap();
+    line.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+    let mut bot = Guest { r: Box::new(r), w: Box::new(w), sock: line, id: 0, admin: false, cams: Vec::new() };
+    let C2S::Hello { version, .. } = hello(ANN) else { unreachable!() };
+    bot.say(&C2S::Hello {
+        profile: Profile { name: "Music".into(), ..Default::default() },
+        password: String::new(),
+        version,
+        account: ANN.into(),
+        device: crate::music::DEVICE.into(),
+        contact: None,
+        local_key: String::new(),
+        helper: true,
+    });
+    let (me, admin, account) = bot
+        .until(|m| if let S2C::Welcome { you, is_admin, members, .. } = m { Some((you, is_admin, members.iter().find(|m| m.id == you).unwrap().account.clone())) } else { None })
+        .unwrap();
+    assert!(!admin && account.is_empty());
+    let list = ann.guests();
+    assert!(list.people.iter().all(|p| p.profile.name != "Music" && p.devices.iter().all(|d| d.name != crate::music::DEVICE)), "{list:?}");
+    // Ann changing her profile doesn't rename it, and it can't change hers.
+    ann.say(&C2S::UpdateProfile { profile: Profile { name: "Annie".into(), ..Default::default() } });
+    bot.say(&C2S::UpdateProfile { profile: Profile { name: "Evil".into(), ..Default::default() } });
+    bot.say(&C2S::CreateChannel { name: "mine".into(), kind: ChannelKind::Text });
+    let seen = ben.settle();
+    assert!(!seen.iter().any(|m| matches!(m, S2C::MemberUpdated { member } if member.id == me || member.profile.name == "Evil")));
+    assert!(!seen.iter().any(|m| matches!(m, S2C::Channels { .. })));
+
+    // Whoever streams hears of viewers coming and going, once each, and so do the other viewers.
+    ann.say(&C2S::StartStream { info: StreamInfo { width: 64, height: 64, fps: 30, kbps: 500, encoder: "x".into(), audio: false } });
+    ben.settle();
+    let views = |v: Vec<S2C>| v.into_iter().filter_map(|m| if let S2C::Viewer { stream, user, joined } = m { Some((stream, user, joined)) } else { None }).collect::<Vec<_>>();
+    ben.say(&C2S::Watch { user: ann.id });
+    ben.say(&C2S::Watch { user: ann.id });
+    assert_eq!(views(ann.settle()), [(ann.id, ben.id, true)]);
+    bot.say(&C2S::Watch { user: ann.id });
+    assert_eq!(views(ben.settle()), [(ann.id, me, true)]);
+    drop(bot);
+    assert_eq!(views(ben.settle()), [(ann.id, me, false)]);
+    ben.say(&C2S::Unwatch { user: ann.id });
+    ben.say(&C2S::Unwatch { user: ann.id });
+    assert_eq!(views(ann.settle()).last(), Some(&(ann.id, ben.id, false)));
+
+    // Taking Ann off the list would take her player along: it's tied to her key.
+    assert!(ann.guests().people.iter().any(|p| p.profile.name == "Annie"));
+}
+
+#[test]
+fn cameras_reach_only_the_same_call_and_only_when_wanted() {
+    let s = Srv::start(7893);
+    let (key, pass) = s.code(true);
+    let mut ann = s.join(&s.device("ann"), &key, Some(&pass), ANN).unwrap();
+    let (_, bens) = s.code(false);
+    let mut ben = s.join(&s.device("ben"), &key, Some(&bens), BEN).unwrap();
+    ann.say(&C2S::CreateChannel { name: "Room".into(), kind: ChannelKind::Voice });
+    let call = ann.until(|m| if let S2C::Channels { channels } = m { channels.iter().find(|c| c.name == "Room").map(|c| c.id) } else { None }).unwrap();
+    let info = StreamInfo { width: 64, height: 64, fps: 30, kbps: 500, encoder: "x".into(), audio: false };
+    let (a, b) = (ann.id, ben.id);
+    let camera_of = |v: &[S2C], who: u32| v.iter().rev().find_map(|m| if let S2C::MemberUpdated { member } = m { (member.id == who).then_some(member.camera.is_some()) } else { None });
+    // Not in a call: no camera.
+    ann.say(&C2S::StartCamera { info: info.clone() });
+    assert_eq!(camera_of(&ben.settle(), a), None);
+    ann.say(&C2S::JoinCall { channel: call });
+    ann.say(&C2S::StartCamera { info });
+    ann.settle();
+    assert_eq!(camera_of(&ben.settle(), a), Some(true));
+    let send = |g: &mut Guest, key: u8, n: u8| g.raw(KIND_CAMERA, &[key, n]);
+    send(&mut ann, 1, 1);
+    send(&mut ann, 0, 2);
+    ann.settle();
+    // From outside the call, asking doesn't help.
+    ben.say(&C2S::Cameras { users: vec![a] });
+    assert_eq!(ben.cameras(), [0u8; 0]);
+    ben.say(&C2S::JoinCall { channel: call });
+    send(&mut ann, 0, 3);
+    ann.settle();
+    assert_eq!(ben.cameras(), [0u8; 0], "nobody asked");
+    // Asked: from the last whole picture on.
+    ben.say(&C2S::Cameras { users: vec![a, b] });
+    assert_eq!(ben.cameras(), [1, 2, 3]);
+    send(&mut ann, 0, 4);
+    ann.settle();
+    assert_eq!(ben.cameras(), [4]);
+    ben.say(&C2S::Cameras { users: vec![] });
+    ben.settle();
+    send(&mut ann, 1, 5);
+    ann.settle();
+    assert_eq!(ben.cameras(), [0u8; 0]);
+    // Leaving the call turns it off.
+    ann.say(&C2S::LeaveCall);
+    ann.settle();
+    assert_eq!(camera_of(&ben.settle(), a), Some(false));
 }

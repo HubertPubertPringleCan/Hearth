@@ -84,6 +84,10 @@ pub struct Shared {
     pub new_code: Option<Result<(String, u64, String), String>>,
     /// Where the server says it can be reached.
     pub addrs: Vec<String>,
+    /// The music player here: its member number, what it last said, and when.
+    pub music: Option<(u32, crate::music::State, Instant)>,
+    /// People who began (true) or stopped watching a stream, for the sounds.
+    pub viewers: Vec<(u32, bool)>,
     /// Not on screen: every new message counts as unread.
     hidden: bool,
     downloads: HashMap<u64, Download>,
@@ -104,6 +108,10 @@ pub struct Client {
     pub outbox: Arc<Outbox>,
     pub shared: Arc<Mutex<Shared>>,
     pub video: Arc<Mutex<HashMap<u32, VideoDecoder>>>,
+    /// The cameras of the others in my call.
+    pub cameras: Arc<Mutex<HashMap<u32, VideoDecoder>>>,
+    /// The ones the server was asked for.
+    pub asked_cameras: Arc<Mutex<Vec<u32>>>,
     pub audio: Arc<Mutex<Option<AudioEngine>>>,
     socket: Arc<Mutex<Option<TcpStream>>>,
     next_id: Arc<AtomicU64>,
@@ -139,6 +147,8 @@ impl Client {
             guests: None,
             new_code: None,
             addrs: Vec::new(),
+            music: None,
+            viewers: Vec::new(),
             hidden: false,
             downloads: HashMap::new(),
         }));
@@ -147,6 +157,8 @@ impl Client {
             outbox: Arc::new(Outbox::default()),
             shared,
             video: Arc::new(Mutex::new(HashMap::new())),
+            cameras: Arc::default(),
+            asked_cameras: Arc::default(),
             audio: Arc::new(Mutex::new(None)),
             socket: Arc::new(Mutex::new(None)),
             next_id: Arc::new(AtomicU64::new(1)),
@@ -168,6 +180,7 @@ impl Client {
             device: device.to_string(),
             contact: crate::dm::my_contact(),
             local_key: String::new(),
+            helper: false,
         };
         std::thread::spawn(move || {
             if let C2S::Hello { local_key, .. } = &mut hello {
@@ -178,6 +191,7 @@ impl Client {
             let result = run_connection(&c, door, hello);
             c.outbox.close();
             c.video.lock().unwrap().clear();
+            c.cameras.lock().unwrap().clear();
             *c.audio.lock().unwrap() = None;
             let mut s = c.shared.lock().unwrap();
             if let Err(e) = result {
@@ -250,6 +264,12 @@ impl Client {
                     d.push(key, &body[5..]);
                 }
             }
+            KIND_CAMERA if body.len() >= 5 => {
+                let user = u32::from_be_bytes(body[..4].try_into().unwrap());
+                if let Some(d) = self.cameras.lock().unwrap().get(&user) {
+                    d.push(body[4] & VIDEO_FLAG_KEY != 0, &body[5..]);
+                }
+            }
             KIND_AUDIO if body.len() >= 5 => {
                 let user = u32::from_be_bytes(body[..4].try_into().unwrap());
                 if let Some(a) = self.audio.lock().unwrap().as_ref() {
@@ -271,6 +291,15 @@ impl Client {
             S2C::WebViewers { count } => self.web_viewers.store(count, Ordering::Relaxed),
             S2C::NeedPicture { id } => self.send_picture(id),
             S2C::PicturePart { id, at, size, data } => self.picture_part(&id, at, size, &data),
+            S2C::Relay { from, data } if crate::music::is_note(&data) => {
+                let mut s = self.shared.lock().unwrap();
+                if s.members.get(&from).is_some_and(|m| m.device == crate::music::DEVICE) {
+                    if let Some(state) = crate::music::read_state(&data) {
+                        s.music = Some((from, state, Instant::now()));
+                        self.ctx.request_repaint();
+                    }
+                }
+            }
             S2C::Relay { from, data } => crate::dm::relayed(self, from, &data),
             msg => {
                 // People who can be messaged privately: keep where they are up to date.
@@ -315,6 +344,7 @@ impl Client {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
         self.video.lock().unwrap().clear();
+        self.cameras.lock().unwrap().clear();
         *self.audio.lock().unwrap() = None;
     }
 
@@ -458,7 +488,7 @@ fn my_identity() -> Result<&'static crate::door::Identity, String> {
         .map_err(|e| e.clone())
 }
 
-type Lines = (Box<dyn Read + Send>, Box<dyn std::io::Write + Send>, TcpStream);
+pub type Lines = (Box<dyn Read + Send>, Box<dyn std::io::Write + Send>, TcpStream);
 
 fn knock_at(addr: &str, key: &crate::door::Key, pass: Option<&crate::door::Pass>) -> Result<Lines, String> {
     let s = crate::mesh::dial(addr, Duration::from_secs(6))?;
@@ -522,6 +552,14 @@ fn plain_lines(addr: &str) -> Result<Lines, String> {
     s.set_nodelay(true).ok();
     let copy = || s.try_clone().map_err(|e| e.to_string());
     Ok((Box::new(copy()?), Box::new(copy()?), copy()?))
+}
+
+/// A way in for this device's music player: the same as for the app itself.
+pub fn helper_lines(addr: &str, door: Option<&crate::settings::Door>) -> Result<Lines, String> {
+    match door {
+        Some(d) => through_door(addr, &crate::settings::Door { pass: None, ..d.clone() }),
+        None => plain_lines(addr),
+    }
 }
 
 fn run_connection(c: &Client, door: Option<crate::settings::Door>, hello: C2S) -> Result<(), String> {
@@ -605,7 +643,15 @@ fn on_message(shared: &Arc<Mutex<Shared>>, msg: S2C, ctx: &egui::Context) {
             }
             s.members.insert(member.id, member);
         }
+        S2C::Viewer { stream, joined, .. } => {
+            s.viewers.push((stream, joined));
+            let old = s.viewers.len().saturating_sub(8);
+            s.viewers.drain(..old);
+        }
         S2C::MemberLeft { id } => {
+            if s.music.as_ref().is_some_and(|m| m.0 == id) {
+                s.music = None;
+            }
             if let Some(m) = s.members.remove(&id) {
                 let text = format!("{} left", m.name());
                 s.notice(text);

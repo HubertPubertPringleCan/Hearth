@@ -234,7 +234,7 @@ impl HearthApp {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.set_width(560.0);
+                ui.set_width(572.0);
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(130.0);
@@ -251,22 +251,30 @@ impl HearthApp {
                                 self.settings_tab = tab;
                             }
                         }
+                        if ui.add_sized([130.0, 28.0], egui::Button::new("📷 Camera…")).on_hover_text("Try your camera, backgrounds and effects. Nobody sees it.").clicked() {
+                            self.cam.window = true;
+                            self.show_settings = false;
+                        }
                         ui.add_space(12.0);
                         ui.label(RichText::new(format!("Hearth {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(c_muted()));
                     });
                     ui.separator();
                     ui.vertical(|ui| {
-                        ui.set_width(400.0);
+                        ui.set_width(412.0);
                         ui.set_min_height(380.0);
-                        match self.settings_tab {
-                            SettingsTab::Appearance => self.tab_appearance(ui),
-                            SettingsTab::Account => self.tab_account(ui),
-                            SettingsTab::Audio => self.tab_audio(ui, ctx),
-                            SettingsTab::Soundboard => self.tab_soundboard(ui, ctx),
-                            SettingsTab::Notifications => self.tab_notifications(ui),
-                            SettingsTab::Streaming => self.tab_streaming(ui),
-                            SettingsTab::Updates => self.tab_updates(ui, ctx),
-                        }
+                        let tallest = (ctx.content_rect().height() - 90.0).clamp(200.0, 720.0);
+                        egui::ScrollArea::vertical().id_salt(("settings", self.settings_tab as u8)).max_height(tallest).min_scrolled_height(tallest).show(ui, |ui| {
+                            ui.set_width(400.0);
+                            match self.settings_tab {
+                                SettingsTab::Appearance => self.tab_appearance(ui),
+                                SettingsTab::Account => self.tab_account(ui),
+                                SettingsTab::Audio => self.tab_audio(ui, ctx),
+                                SettingsTab::Soundboard => self.tab_soundboard(ui, ctx),
+                                SettingsTab::Notifications => self.tab_notifications(ui),
+                                SettingsTab::Streaming => self.tab_streaming(ui),
+                                SettingsTab::Updates => self.tab_updates(ui, ctx),
+                            }
+                        });
                     });
                 });
             });
@@ -302,6 +310,20 @@ impl HearthApp {
         ui.label(RichText::new("Going from one to another takes no time, and you hear about new messages on all of them.").size(11.5).color(c_muted()));
         if changed {
             self.settings.save();
+        }
+    }
+
+    /// Change to another account, and start again with its things.
+    fn change_account(&mut self, ctx: egui::Context, account: String) {
+        if account == self.settings.account {
+            self.toast("That's the number you're using.");
+            return;
+        }
+        self.settings.switch_account(account);
+        let me = std::env::var_os("APPIMAGE").map(PathBuf::from).map_or_else(std::env::current_exe, Ok);
+        match me {
+            Ok(p) => self.restart_into_update(&ctx, &p),
+            Err(_) => self.toast("Account changed. Quit Hearth and open it again."),
         }
     }
 
@@ -344,17 +366,27 @@ impl HearthApp {
             ui.add(TextEdit::singleline(&mut self.account_input).hint_text("1234 5678 9012 3456").desired_width(240.0));
             let digits = clean_account_number(&self.account_input);
             if ui.add_enabled(digits.len() >= 8, egui::Button::new("Use it")).clicked() {
-                self.settings.account = digits;
                 self.account_input.clear();
-                self.settings.save();
-                self.toast("Account changed. It applies the next time you join a server.");
+                self.change_account(ui.ctx().clone(), digits);
             }
         });
         if ui.button("Create a new account number").clicked() {
-            self.settings.account = new_account_number();
-            self.show_account = true;
-            self.settings.save();
+            self.change_account(ui.ctx().clone(), new_account_number());
         }
+        for old in self.settings.past_accounts.clone().iter().rev() {
+            let end: String = old.chars().skip(old.chars().count().saturating_sub(4)).collect();
+            if ui.button(format!("Back to the account ending in {end}")).clicked() {
+                self.change_account(ui.ctx().clone(), old.clone());
+            }
+        }
+        ui.label(
+            RichText::new(
+                "Your soundboard, emojis, private chats, profile and settings are kept on this computer with your account number; no server has any part in it. \
+                 Another number has its own, and changing back brings these back. Hearth starts again when you change it, which ends a call.",
+            )
+            .size(11.5)
+            .color(c_muted()),
+        );
         ui.add_space(10.0);
         section_label(ui, "THIS DEVICE");
         ui.horizontal(|ui| {
@@ -394,7 +426,8 @@ impl HearthApp {
                 if testing_mic {
                     self.audio_test = None;
                 } else {
-                    match AudioTest::microphone(ctx.clone()) {
+                    *self.test_noise.lock().unwrap() = self.settings.noise;
+                    match AudioTest::microphone(self.test_noise.clone(), ctx.clone()) {
                         Ok(t) => {
                             self.audio_test = Some(t);
                             self.audio_test_error = None;
@@ -407,6 +440,41 @@ impl HearthApp {
                 ui.label(RichText::new("Speak: you should hear yourself. Use headphones to avoid echo.").size(11.5).color(c_muted()));
             }
         });
+        ui.add_space(10.0);
+        section_label(ui, "NOISE SUPPRESSION");
+        let mut n = self.settings.noise;
+        ui.checkbox(&mut n.on, "Take out noise (fans, keyboard, traffic)");
+        ui.add_enabled_ui(n.on, |ui| {
+            ui.spacing_mut().slider_width = 190.0;
+            egui::Grid::new("noise").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
+                ui.label("How much");
+                let mut p = n.amount * 100.0;
+                if ui.add(egui::Slider::new(&mut p, 0.0..=100.0).fixed_decimals(0).suffix(" %")).changed() {
+                    n.amount = p / 100.0;
+                }
+                ui.end_row();
+                ui.label("Only send speech");
+                let mut p = n.voice * 100.0;
+                let show = |v: f64, _| if v < 0.5 { "Off".to_string() } else { format!("{v:.0} % sure") };
+                if ui.add(egui::Slider::new(&mut p, 0.0..=95.0).custom_formatter(show)).changed() {
+                    n.voice = p / 100.0;
+                }
+                ui.end_row();
+            });
+        });
+        ui.label(
+            RichText::new(
+                "At 100 % only your voice is left; turn it down if you sound thin, or for singing and instruments. \"Only send speech\" also cuts sounds \
+                 between your words: higher is stricter, and can swallow the start of a quiet word. Press Test microphone and move the sliders to hear it.",
+            )
+            .size(11.5)
+            .color(c_muted()),
+        );
+        if n != self.settings.noise {
+            self.settings.noise = n;
+            *self.test_noise.lock().unwrap() = n;
+            self.unsaved = Some(Instant::now());
+        }
         ui.add_space(10.0);
         section_label(ui, "SPEAKERS / HEADPHONES");
         ui.horizontal(|ui| {
@@ -453,6 +521,7 @@ impl HearthApp {
             .size(11.5)
             .color(c_muted()),
         );
+        self.cue_table(ui, ctx);
     }
 
     fn tab_notifications(&mut self, ui: &mut Ui) {
@@ -463,7 +532,7 @@ impl HearthApp {
         changed |= ui.radio_value(&mut self.settings.notify, NotifyMode::Mentions, format!("Only when someone writes @{name}")).changed();
         changed |= ui.radio_value(&mut self.settings.notify, NotifyMode::Off, "Nothing").changed();
         ui.add_space(6.0);
-        changed |= ui.checkbox(&mut self.settings.notify_sound, "Play a chime").changed();
+        changed |= ui.checkbox(&mut self.settings.notify_sound, "Play a sound for messages in chats you don't have open").changed();
         if changed {
             self.settings.save();
         }
@@ -474,8 +543,15 @@ impl HearthApp {
                 .color(c_muted()),
         );
         if ui.button("Try it").clicked() {
-            media::play_chime();
+            self.play_cue(Cue::Message);
             desktop_notify("Hearth".into(), "This is what a new message looks like.".into());
+        }
+        ui.add_space(12.0);
+        section_label(ui, "SOUNDS");
+        self.cue_master(ui);
+        if ui.button("Change each sound…").clicked() {
+            self.settings_tab = SettingsTab::Audio;
+            self.cues_open = true;
         }
         ui.add_space(12.0);
         section_label(ui, "WINDOW");

@@ -21,6 +21,35 @@ From 1.0.5 on, Hearth only installs updates signed with a key that stays on its 
 
 For the maker: push, then run `bash app/tools/publish.sh`. It fetches GitHub's build of that exact commit, asks for the key's passphrase, signs it and publishes it. Until then, nobody is offered the new version. The accepted keys are in `app/release-keys.pub`.
 
+## Music in a call
+
+Press **Music** in a call and summon the player. It joins like a person and plays songs from YouTube to everyone there. Everyone in the call can add songs (a link, or the name of one), play, pause, skip, and change the volume for all; "Just for you" changes it only for you. The player runs on the computer of whoever summoned it and leaves when they quit Hearth. Songs are fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and deleted after playing.
+
+Hearth's own sounds (joining, leaving, streams, mute, deafen, messages) can be turned off or down under Settings > Notifications. Settings > Voice & audio > **Advanced** has each sound's own volume, and lets you swap it for a file, one of your soundboard sounds, or another of Hearth's.
+
+## Watching streams
+
+Point at a stream for its buttons. The **speaker** opens its volume, only for you; it's crossed out when a stream is shared without sound. **Upscaling** (AMD's FSR 1) goes from Performance, the lightest, to Quality, the best picture. **Frame gen** makes pictures between the real ones: 2× to 6×, or as many as your screen can show. **More settings…** in either has the sliders behind them, such as sharpness and how closely motion is followed. Both run on your graphics card, only change what you see, and cost the person sharing nothing.
+
+## Cameras
+
+Press **Camera** in a call to show yourself. The ⚙ next to it (or Settings → Camera) opens a window where you see yourself first, with:
+
+- the camera, its size, pictures per second and bitrate
+- the background: your room, blurred, a colour or a picture of yours
+- things on your face: any emoji or your own picture, on the eyes, head, nose or mouth or over the whole face; larger eyes, a thinner or rounder face, or big pixels to hide it
+- brightness, contrast and colours
+
+All of this happens on your computer: others only get the finished picture. The camera goes off when you leave the call. Only the people in the same call can see it; click a picture to make it large. The server has to run this version or newer, and the web page doesn't show cameras.
+
+## Noise suppression
+
+Settings → Voice & audio → **Noise suppression** takes fans, keyboards and traffic out of your microphone. **How much** goes from nothing to only your voice, and **Only send speech** also cuts sounds between your words. Press **Test microphone** to hear the difference while you move the sliders.
+
+## What stays on your computer
+
+Your soundboard, emojis, private chats, profile, and sound and stream settings are kept on your computer in a folder for your account number (`~/.config/hearth/accounts`), not on any server, so restarting or losing a server doesn't touch them. Another account number on the same computer has its own. They don't copy themselves to your other computers.
+
 ## Hosting without Tailscale
 
 A server can also take people straight from the internet. Each friend gets a code from you; without one nobody gets in, and everything between their app and your server is encrypted. Tailscale keeps working next to it, and "Private network only" is still the default and what we recommend for now.
@@ -60,3 +89,7 @@ On a computer without a screen:
 hearth --check-join CODE
 hearth --check-host --data DIR --outside
 ```
+
+## Made by others
+
+Noise suppression is [nnnoiseless](https://github.com/jneem/nnnoiseless), a Rust version of RNNoise (BSD 3-Clause, see [its licence](app/models/nnnoiseless-licence.txt)). Finding people and faces on camera uses two small models from Google's [MediaPipe](https://ai.google.dev/edge/mediapipe) (Apache License 2.0), see [app/models](app/models/README.md).

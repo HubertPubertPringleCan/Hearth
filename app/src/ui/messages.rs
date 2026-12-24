@@ -328,7 +328,7 @@ impl HearthApp {
         let Some(c) = dm::list().into_iter().find(|c| c.ringing) else { return };
         if self.chimed.elapsed() > Duration::from_secs(3) && self.settings.notify != NotifyMode::Off {
             self.chimed = Instant::now();
-            media::play_chime();
+            self.play_cue(Cue::Ring);
         }
         ctx.request_repaint_after(Duration::from_millis(500));
         let (mut answer, mut no) = (false, false);

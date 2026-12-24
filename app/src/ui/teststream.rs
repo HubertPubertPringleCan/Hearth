@@ -12,7 +12,7 @@ const RATES: [u32; 5] = [30, 60, 120, 144, 240];
 
 impl HearthApp {
     pub(super) fn test_stream_window(&mut self, ctx: &egui::Context) {
-        let Some(screen) = self.test_person.as_ref().map(|t| t.screen.clone()) else {
+        let Some(screen) = self.test_people.get(&self.test_channel).map(|t| t.screen.clone()) else {
             // The test person left: nothing to fetch the video for.
             if let Some(g) = self.clip_grab.take() {
                 g.cancel();
@@ -25,7 +25,14 @@ impl HearthApp {
         if let Some(r) = done {
             self.clip_grab = None;
             match r {
+                // The pictures are here: now their sound.
+                Ok(g) if self.settings.test_video.sound && g.file == clip::path() => self.get_clip_sound(ctx),
                 Ok(_) => self.start_test_stream(),
+                // Without sound is better than not at all.
+                Err(e) if clip::path().is_file() && e != crate::grab::CANCELLED => {
+                    self.start_test_stream();
+                    self.test_stream_error = Some(format!("Playing without sound: {e}"));
+                }
                 Err(e) if e == crate::grab::CANCELLED => {}
                 Err(e) => self.test_stream_error = Some(e),
             }
@@ -60,6 +67,12 @@ impl HearthApp {
                     ui.selectable_value(&mut v.gameplay, true, "Gameplay").on_hover_text("Need for Speed: Carbon with the Redux mod: a minute of racing, over and over");
                     ui.selectable_value(&mut v.gameplay, false, "Test picture").on_hover_text("Moving colour bars with a clock");
                 });
+                ui.checkbox(&mut v.sound, "With sound").on_hover_text("Only people who watch the stream hear it");
+                let mut cam = screen.lock().unwrap().has_camera();
+                if ui.add_enabled(joined, egui::Checkbox::new(&mut cam, "Camera")).on_hover_text("The test person also shows a made-up camera (a moving ball) in the call").changed() {
+                    let r = screen.lock().unwrap().set_camera(cam);
+                    self.test_stream_error = r.err();
+                }
                 section_label(ui, "RESOLUTION");
                 let before = (v.height, v.fps);
                 ui.horizontal(|ui| {
@@ -119,7 +132,8 @@ impl HearthApp {
                     });
                 } else {
                     let need = v.gameplay && !clip::path().is_file();
-                    let label = if need { "Get the video and start" } else { "Start and watch" };
+                    let need_sound = v.gameplay && v.sound && !clip::sound_path().is_file();
+                    let label = if need { "Get the video and start" } else if need_sound { "Get its sound and start" } else { "Start and watch" };
                     if ui.add_enabled(joined, accent_button(label).min_size(vec2(150.0, 32.0))).clicked() {
                         self.settings.test_video = v.clone();
                         self.settings.save();
@@ -129,6 +143,8 @@ impl HearthApp {
                             let ctx = ctx.clone();
                             let (link, start) = clip::source();
                             self.clip_grab = Some(Grab::clip(&link, start, clip::SECONDS, clip::path(), move || ctx.request_repaint()));
+                        } else if need_sound {
+                            self.get_clip_sound(ctx);
                         } else {
                             self.start_test_stream();
                         }
@@ -140,6 +156,8 @@ impl HearthApp {
                         ui.label(
                             RichText::new("Downloads one minute of a YouTube video in 4K, about 240 MB, once. It stays on this computer.").size(11.5).color(c_muted()),
                         );
+                    } else if need_sound {
+                        ui.label(RichText::new("Downloads the sound of the same YouTube video (some 10 MB), once, and keeps the minute that's shown.").size(11.5).color(c_muted()));
                     }
                 }
                 if let Some(e) = &self.test_stream_error {
@@ -150,6 +168,7 @@ impl HearthApp {
                     if let Ok(m) = std::fs::metadata(clip::path()) {
                         if ui.small_button(format!("Remove the gameplay video ({} MB)", m.len() / 1_000_000)).clicked() {
                             let _ = std::fs::remove_file(clip::path());
+                            let _ = std::fs::remove_file(clip::sound_path());
                         }
                     }
                 }
@@ -176,8 +195,13 @@ impl HearthApp {
         }
     }
 
+    fn get_clip_sound(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.clip_grab = Some(Grab::clip_sound(&clip::source().0, move || ctx.request_repaint()));
+    }
+
     fn start_test_stream(&mut self) {
-        let Some(t) = &self.test_person else { return };
+        let Some(t) = self.test_people.get(&self.test_channel) else { return };
         let mut s = t.screen.lock().unwrap();
         s.video = self.settings.test_video.clone();
         self.test_stream_error = s.start().err();

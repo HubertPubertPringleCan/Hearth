@@ -18,6 +18,8 @@ pub const KIND_AUDIO: u8 = 2;
 pub const KIND_FILE: u8 = 3;
 /// A still picture of a stream (JPEG) for viewers in a web browser.
 pub const KIND_VIDEO_JPEG: u8 = 4;
+/// Someone's camera, for the others in their call. Laid out like KIND_VIDEO.
+pub const KIND_CAMERA: u8 = 5;
 
 /// Largest packet accepted (guards against garbage on the socket).
 pub const MAX_PACKET: usize = 8 * 1024 * 1024;
@@ -239,6 +241,8 @@ pub struct Member {
     pub muted: bool,
     pub deafened: bool,
     pub stream: Option<StreamInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<StreamInfo>,
     pub is_host: bool,
     #[serde(default)]
     pub web: bool,
@@ -312,8 +316,8 @@ pub struct ServerSettings {
     pub features: u32,
 }
 
-/// 2: the server has a guest list (see `guests`).
-pub const FEATURES: u32 = 2;
+/// 2: the server has a guest list (see `guests`). 3: it knows helpers, and tells who watches. 4: cameras.
+pub const FEATURES: u32 = 4;
 
 /// The guest list as an admin sees it. Others only see themselves.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -390,6 +394,10 @@ pub enum C2S {
         /// Proof of being on the host's own computer: what's in the server's `local.key`.
         #[serde(default)]
         local_key: String,
+        /// The music player someone summoned, coming in with their key: a member of its own, that
+        /// doesn't change their profile and can't manage anything.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        helper: bool,
     },
     Send {
         channel: u32,
@@ -416,6 +424,10 @@ pub enum C2S {
     StopStream,
     Watch { user: u32 },
     Unwatch { user: u32 },
+    StartCamera { info: StreamInfo },
+    StopCamera,
+    /// Whose cameras I want to see from now on (only people in my call).
+    Cameras { users: Vec<u32> },
     UpdateProfile { profile: Profile },
     UpdateContact { contact: Contact },
     AddEmoji { emoji: CustomEmoji },
@@ -489,6 +501,8 @@ pub enum S2C {
     UploadFailed { upload_id: u64, reason: String },
     FileBegin { request_id: u64, size: u64 },
     FileMissing { request_id: u64 },
+    /// Someone began or stopped watching `stream` (told to whoever streams and who else watches).
+    Viewer { stream: u32, user: u32, joined: bool },
     /// How many web viewers watch your stream (they need still pictures).
     WebViewers { count: u32 },
     Pong { t: u64 },

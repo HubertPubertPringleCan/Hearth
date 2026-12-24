@@ -43,6 +43,9 @@ pub(super) enum Target {
     ProfileBackground,
     ServerBackground,
     ServerIcon,
+    /// Behind you on camera, and something to wear there.
+    CameraBackground,
+    Prop,
 }
 
 fn to_color(img: &image::RgbaImage) -> ColorImage {
@@ -134,6 +137,7 @@ impl HearthApp {
                             d.look.picture = Some(id);
                         }
                     }
+                    Target::CameraBackground | Target::Prop => self.use_camera_picture(target, id),
                     Target::ServerIcon => {
                         if let Some(d) = &mut self.look_draft {
                             d.icon = Some(id);
@@ -214,6 +218,12 @@ pub(super) fn make_picture(p: &std::path::Path, target: Target) -> Result<String
     let bytes = std::fs::read(p).map_err(|e| format!("Couldn't read that file: {e}"))?;
     let out = match target {
         Target::ServerIcon => crate::anim::icon(&bytes)?,
+        // See-through parts stay.
+        Target::Prop => image::load_from_memory(&bytes).map_err(|_| "That isn't a picture Hearth can read.".to_string()).and_then(|i| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            i.thumbnail(512, 512).write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            Ok(out.into_inner())
+        })?,
         _ => crate::anim::background(&bytes)?,
     };
     crate::pictures::keep(&out)

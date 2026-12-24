@@ -123,7 +123,14 @@ enum Say {
     },
     Ack { n: u64 },
     /// Whether I'm in the conversation's call, and what I share there.
-    State { call: bool, muted: bool, deafened: bool, stream: Option<StreamInfo> },
+    State {
+        call: bool,
+        muted: bool,
+        deafened: bool,
+        stream: Option<StreamInfo>,
+        #[serde(default)]
+        camera: Option<StreamInfo>,
+    },
     Watch { on: bool },
     Card { card: Card },
     GetFile { id: u64 },
@@ -368,6 +375,7 @@ struct CallState {
     muted: bool,
     deafened: bool,
     stream: Option<StreamInfo>,
+    camera: Option<StreamInfo>,
     /// Watching the other one's stream.
     watching: bool,
 }
@@ -389,6 +397,7 @@ struct Person {
     /// My stream since its last key frame, so the other one can start watching at once.
     gop: Vec<Vec<u8>>,
     need_key: bool,
+    camera_need_key: bool,
     next_try: Instant,
     wait: Duration,
     trying: bool,
@@ -464,7 +473,7 @@ pub fn start(profile: Profile, device: &str, port: Option<u16>, ctx: &egui::Cont
     if HUB.get().is_some() {
         return;
     }
-    let Some(hub) = open_hub(crate::settings::config_dir().join("dm"), profile, device, ctx) else {
+    let Some(hub) = open_hub(crate::settings::account_dir().join("dm"), profile, device, ctx) else {
         crate::settings::log_line("private messages: their folder or key can't be used");
         return;
     };
@@ -839,6 +848,7 @@ impl Person {
             muted: s.muted,
             deafened: s.deafened,
             stream: s.stream.clone(),
+            camera: s.camera.clone(),
             is_host: false,
             web: false,
             contact: None,
@@ -853,7 +863,7 @@ impl Person {
     }
 
     fn my_state(&self) -> Say {
-        Say::State { call: self.me.call, muted: self.me.muted, deafened: self.me.deafened, stream: self.me.stream.clone() }
+        Say::State { call: self.me.call, muted: self.me.muted, deafened: self.me.deafened, stream: self.me.stream.clone(), camera: self.me.camera.clone() }
     }
 
     fn to_msg(l: &Line) -> Say {
@@ -912,6 +922,7 @@ impl Hub {
             waiting: Vec::new(),
             gop: Vec::new(),
             need_key: true,
+            camera_need_key: true,
             next_try: Instant::now(),
             wait: Duration::from_secs(3),
             trying: false,
@@ -1182,6 +1193,14 @@ impl Hub {
                 }
                 return;
             }
+            KIND_CAMERA => {
+                if p.me.call {
+                    let c = p.client.clone();
+                    drop(st);
+                    let _ = c.on_packet(kind, &[&THEM.to_be_bytes(), body].concat());
+                }
+                return;
+            }
             KIND_FILE if body.len() >= 8 => {
                 let id = u64::from_be_bytes(body[..8].try_into().unwrap());
                 let Some((f, got, size)) = p.receiving.get_mut(&id) else { return };
@@ -1247,9 +1266,9 @@ impl Hub {
                     d.acked = d.acked.max(n);
                 }
             }
-            Say::State { call, muted, deafened, stream } => {
+            Say::State { call, muted, deafened, stream, camera } => {
                 let was = p.them.clone();
-                p.them = CallState { call, muted, deafened, stream, watching: was.watching };
+                p.them = CallState { call, muted, deafened, stream, camera: camera.filter(|_| call), watching: was.watching };
                 p.ringing = call && !p.me.call && (p.ringing || !was.call);
                 if was == p.them {
                     return;
@@ -1342,6 +1361,18 @@ impl Hub {
                 }
                 return;
             }
+            KIND_CAMERA => {
+                let key = body.first().is_some_and(|f| f & VIDEO_FLAG_KEY != 0);
+                let Some(out) = p.best().map(|s| s.outbox.clone()).filter(|_| p.them.call) else {
+                    p.camera_need_key = true;
+                    return;
+                };
+                p.camera_need_key = !key && (p.camera_need_key || out.queued(Lane::Video) > VIDEO_BACKLOG);
+                if !p.camera_need_key {
+                    out.push(Lane::Video, encode_packet(KIND_CAMERA, &[body]));
+                }
+                return;
+            }
             KIND_AUDIO => {
                 let stream = body.first().is_some_and(|b| b & AUDIO_FLAG_STREAM != 0);
                 if if stream { p.them.watching } else { p.them.call && !p.them.deafened } {
@@ -1424,13 +1455,15 @@ impl Hub {
                 }
                 return;
             }
-            C2S::JoinCall { .. } | C2S::LeaveCall | C2S::VoiceState { .. } | C2S::StartStream { .. } | C2S::StopStream => {
+            C2S::JoinCall { .. } | C2S::LeaveCall | C2S::VoiceState { .. } | C2S::StartStream { .. } | C2S::StopStream | C2S::StartCamera { .. } | C2S::StopCamera => {
                 match msg {
                     C2S::JoinCall { .. } => {
                         p.me.call = true;
                         p.ringing = false;
                     }
-                    C2S::LeaveCall => p.me.call = false,
+                    C2S::LeaveCall => (p.me.call, p.me.camera) = (false, None),
+                    C2S::StartCamera { info } => (p.me.camera, p.camera_need_key) = (Some(info), true),
+                    C2S::StopCamera => p.me.camera = None,
                     C2S::VoiceState { muted, deafened } => (p.me.muted, p.me.deafened) = (muted, deafened),
                     C2S::StartStream { info } => {
                         p.me.stream = Some(info);
@@ -1614,6 +1647,15 @@ mod tests {
         with(&b, &ann, |p| p.client.clone()).send(&C2S::JoinCall { channel: CHANNEL });
         until("both in the call", || with(&a, &ben, |p| p.client.shared.lock().unwrap().members.values().filter(|m| m.call.is_some()).count()) == 2);
         assert!(!with(&b, &ann, |p| p.ringing));
+        // Ann's camera shows at Ben's, and goes off with the call.
+        let info = StreamInfo { width: 64, height: 64, fps: 30, kbps: 500, encoder: "x".into(), audio: false };
+        let camera = || with(&b, &ann, |p| p.client.shared.lock().unwrap().members.get(&THEM).is_some_and(|m| m.camera.is_some()));
+        with(&a, &ben, |p| p.client.clone()).send(&C2S::StartCamera { info });
+        until("the camera is there", camera);
+        with(&a, &ben, |p| p.client.clone()).send(&C2S::LeaveCall);
+        until("it's off", || !camera());
+        with(&a, &ben, |p| p.client.clone()).send(&C2S::JoinCall { channel: CHANNEL });
+        until("back in the call", || with(&b, &ann, |p| p.them.call));
         // The connection breaks: Ben is out of the call at Ann's.
         with(&b, &ann, |p| p.sessions.iter().for_each(|s| s.end()));
         until("out of it", || with(&a, &ben, |p| !p.them.call && p.sessions.is_empty()));

@@ -143,7 +143,7 @@ uniform sampler2D u_a;
 uniform vec2 u_size;
 in vec2 v_pos;
 out vec4 out_color;
-const float SHARPNESS = 0.75;
+uniform float u_sharp;
 float luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
 vec3 px(ivec2 p) { return texelFetch(u_a, clamp(p, ivec2(0), ivec2(u_size) - 1), 0).rgb; }
 void main() {
@@ -157,7 +157,7 @@ void main() {
     vec3 hitMin = min(mn4, e) / max(4.0 * mx4, vec3(1e-5));
     vec3 hitMax = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3(-1e-5));
     vec3 lobes = max(-hitMin, hitMax);
-    float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobes.r, max(lobes.g, lobes.b)), 0.0)) * SHARPNESS * nz;
+    float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobes.r, max(lobes.g, lobes.b)), 0.0)) * u_sharp * nz;
     out_color = vec4((lobe * (b + d + h + f) + e) / (4.0 * lobe + 1.0), 1.0);
 }
 "#;
@@ -232,6 +232,9 @@ uniform sampler2D u_b;
 uniform sampler2D u_coarse;
 uniform vec2 u_size;
 uniform float u_t;
+// How far the two may differ before one of them is taken, and whether still outlines stay put.
+uniform float u_mix;
+uniform float u_still;
 in vec2 v_pos;
 out vec4 out_color;
 vec3 older(vec2 v, float lod) { return textureLod(u_a, v_pos - v * u_t / u_size, lod).rgb; }
@@ -264,11 +267,11 @@ void main() {
         hi = max(hi, dot(p, lum));
     }
     vec3 here = abs(textureLod(u_a, v_pos, 0.0).rgb - textureLod(u_b, v_pos, 0.0).rgb);
-    if (hi - lo > 0.2 && same > 4.5 && dot(here, lum) < 0.02) v = vec2(0.0);
+    if (u_still > 0.5 && hi - lo > 0.2 && same > 4.5 && dot(here, lum) < 0.02) v = vec2(0.0);
     vec3 a = older(v, 0.0), b = newer(v, 0.0);
     // Seen in only one of the two pictures (just uncovered, or a cut): take the nearer picture
     // rather than a ghostly mix.
-    float odd = smoothstep(0.12, 0.35, dot(abs(a - b), vec3(0.3, 0.5, 0.2)));
+    float odd = smoothstep(0.12 * u_mix, 0.35 * u_mix, dot(abs(a - b), vec3(0.3, 0.5, 0.2)));
     out_color = vec4(mix(a, b, mix(u_t, step(0.5, u_t), odd)), 1.0);
 }
 "#;

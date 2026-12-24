@@ -1,16 +1,19 @@
 //! The window: home (host or join), and a server view with channels, chat, calls and the
 //! stream stage, plus profile, audio, notification and server settings.
 
+mod camera;
 mod crop;
+mod cueset;
 mod drafts;
 mod effects;
-mod emoji;
+pub mod emoji;
 mod guests;
 mod home;
 mod looks;
 mod maker;
 mod meshui;
 mod messages;
+mod music;
 mod netcheck;
 mod network;
 mod pics;
@@ -30,6 +33,7 @@ mod windows;
 
 use crate::audio::{AudioEngine, AudioTest, VoiceSettings};
 use crate::client::{Client, ConnStatus};
+use crate::cues::Cue;
 use crate::hosting;
 use crate::media::{self, Quality, ShareHandle, SharePhase, VideoDecoder};
 use crate::proto::*;
@@ -170,6 +174,9 @@ pub fn warning_sign(ui: &mut Ui, size: f32) -> egui::Response {
     p.text(c, Align2::CENTER_CENTER, "!", FontId::proportional(size * 0.62), Color32::WHITE);
     resp
 }
+
+/// Cameras and streams of the same person are told apart by this bit.
+const CAMERA: u32 = 1 << 31;
 
 pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).color(c_on_accent()).strong())
@@ -386,6 +393,11 @@ pub struct HearthApp {
     account_input: String,
     show_account: bool,
     audio_test: Option<AudioTest>,
+    cam: camera::MyCamera,
+    /// The camera shown large on the call screen.
+    big_camera: Option<u32>,
+    /// The noise suppression the microphone test uses, as the sliders are now.
+    test_noise: Arc<std::sync::Mutex<crate::settings::Noise>>,
     audio_test_error: Option<String>,
     server_draft: Option<ServerDraft>,
     // Screenshot mode
@@ -396,7 +408,23 @@ pub struct HearthApp {
     auto_watch: bool,
     pending_join_call: bool,
     /// A pretend member for trying calls and streams alone.
-    test_person: Option<crate::testbot::TestPerson>,
+    /// They stay in the call they were added to: by channel.
+    test_people: std::collections::BTreeMap<u32, crate::testbot::TestPerson>,
+    /// The one the test stream window is about.
+    test_channel: u32,
+    /// The music player summoned from here, and the music window.
+    music: Option<crate::music::Player>,
+    music_win: music::MusicWin,
+    /// Who else was in my call when last looked: server, my number there, channel, people.
+    in_my_call: Option<(String, u32, u32, BTreeSet<u32>)>,
+    /// Settings → Voice & audio: the list of Hearth's sounds is unfolded, and a file being picked.
+    cues_open: bool,
+    cue_waiting: Option<Cue>,
+    picking_cue: Option<(Cue, Receiver<Result<Vec<PathBuf>, String>>)>,
+    /// Settings changed by a slider that's still moving, since then.
+    unsaved: Option<Instant>,
+    /// Leaving a call only to join another, or to quit: no sound for it.
+    quiet_leave: bool,
     /// Result of "Test connection" on the Join card.
     probe: Option<Arc<std::sync::Mutex<Option<Result<String, String>>>>>,
     /// Which hosted server shows its phone QR codes.
@@ -479,6 +507,7 @@ impl HearthApp {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>, connect: Option<String>) -> Self {
         setup_style(&cc.egui_ctx);
         let mut settings = Settings::load();
+        settings.open_account();
         let _ = media::capabilities(); // start checking encoders in the background
         std::thread::spawn(drafts::clear_old_pastes);
         std::thread::spawn(media::clear_old_unpacked);
@@ -585,6 +614,9 @@ impl HearthApp {
             account_input: String::new(),
             show_account: false,
             audio_test: None,
+            test_noise: Arc::default(),
+            cam: Default::default(),
+            big_camera: None,
             audio_test_error: None,
             server_draft: None,
             screenshot,
@@ -592,7 +624,16 @@ impl HearthApp {
             shot_requested: false,
             auto_watch: std::env::var("HEARTH_AUTOWATCH").is_ok(),
             pending_join_call: false,
-            test_person: None,
+            test_people: Default::default(),
+            test_channel: 0,
+            cues_open: false,
+            cue_waiting: None,
+            picking_cue: None,
+            unsaved: None,
+            music: None,
+            music_win: Default::default(),
+            in_my_call: None,
+            quiet_leave: false,
             probe: None,
             check: None,
             show_qr: None,
@@ -654,6 +695,19 @@ impl HearthApp {
             Ok("call") => {
                 app.pending_join_call = true;
                 app.muted = std::env::var_os("HEARTH_TEST_MUTE").is_some();
+            }
+            Ok("notifications") => {
+                app.show_settings = true;
+                app.settings_tab = SettingsTab::Notifications;
+            }
+            Ok("cues") => {
+                app.show_settings = true;
+                app.settings_tab = SettingsTab::Audio;
+                app.cues_open = true;
+            }
+            Ok("camera") => {
+                app.pending_join_call = true;
+                app.cam.window = true;
             }
             Ok("customize") => app.test_customize = true,
             Ok("guests") => app.test_guests = true,
@@ -743,18 +797,24 @@ impl HearthApp {
                 s.stop();
             }
         }
-        if let Some(c) = self.client.take() {
+        let gone = self.client.take().map(|c| {
             c.disconnect();
-        }
+            c.addr
+        });
         self.watching.clear();
         self.thumbs.clear();
         self.fulls.clear();
-        self.my_call = None;
+        if self.my_call.take().is_some() {
+            self.cue(Cue::CallLeave);
+        }
         self.leave_full_screen();
         self.focus_stream = None;
         self.pops.clear();
         self.zooms.clear();
-        self.test_person = None;
+        self.test_people.clear();
+        if self.music.as_ref().is_some_and(|m| gone.as_ref() == Some(&m.addr)) {
+            self.music = None;
+        }
         self.close_server_windows();
     }
 
@@ -1015,6 +1075,7 @@ impl HearthApp {
         if let Some(m) = members.get(&me) {
             if self.my_call.is_some() && m.call.is_none() && (self.in_away || !self.pending_join_call) && self.joined_at.elapsed() > Duration::from_secs(3) {
                 self.my_call = None;
+                self.cue(Cue::CallLeave);
             }
         }
         if self.pending_join_call && !self.in_away {
@@ -1034,6 +1095,7 @@ impl HearthApp {
         }
         let on_screen = !self.in_away && self.page.is_none();
         self.notifications(ctx, &client, &members, on_screen);
+        self.call_sounds(&client, me, &members);
 
         // Sound runs while in a call or while watching a stream that has sound.
         let in_call = self.my_call.is_some();
@@ -1049,6 +1111,7 @@ impl HearthApp {
                         client.outbox.clone(),
                         VoiceSettings {
                             gate_db: self.settings.gate_db,
+                            noise: self.settings.noise,
                             out_volume: self.settings.out_volume,
                             muted: self.muted,
                             deafened: self.deafened,
@@ -1063,13 +1126,16 @@ impl HearthApp {
             }
             if let Some(a) = audio.as_ref() {
                 let (g, v, mu, d, bv) = (self.settings.gate_db, self.settings.out_volume, self.muted, self.deafened, self.settings.sound_volume);
+                let noise = self.settings.noise;
                 a.update(|s| {
+                    s.noise = noise;
                     s.board_volume = bv;
                     s.gate_db = g;
                     s.out_volume = v;
                     s.muted = mu;
                     s.deafened = d;
                 });
+                *a.music.lock().unwrap() = members.values().filter(|m| m.device == crate::music::DEVICE).map(|m| m.id).collect();
                 let mut vols = a.volumes.lock().unwrap();
                 vols.clear();
                 for m in members.values() {
@@ -1081,6 +1147,7 @@ impl HearthApp {
             }
         }
 
+        self.others_cameras(ctx, &client, &members, me);
         // Streams being watched: start, resize or retire their decoders.
         let mut wanted: Vec<(u32, StreamInfo)> = self
             .watching
@@ -1090,6 +1157,7 @@ impl HearthApp {
         let gone: Vec<u32> = self.watching.iter().copied().filter(|u| !wanted.iter().any(|(w, _)| w == u)).collect();
         for u in gone {
             self.watching.remove(&u);
+            self.cue(Cue::StreamLeave);
             if self.focus_stream == Some(u) {
                 self.focus_stream = None;
                 if !self.in_away {
@@ -1164,7 +1232,7 @@ impl HearthApp {
                 continue;
             }
             if self.settings.notify_sound && !chimed {
-                media::play_chime();
+                self.play_cue(Cue::Message);
                 chimed = true;
             }
             if !focused {
@@ -1295,8 +1363,14 @@ impl HearthApp {
 
     fn join_call(&mut self, client: &Client, channel: u32) {
         // One call at a time: joining this one leaves the one on the other server.
+        let quiet = std::mem::replace(&mut self.quiet_leave, true);
         self.end_away();
+        self.quiet_leave = quiet;
+        // Nobody there sees you before you say so.
+        self.cam.on = false;
+        self.big_camera = None;
         self.my_call = Some(channel);
+        self.cue(Cue::CallJoin);
         self.joined_at = Instant::now();
         client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
         client.send(&C2S::JoinCall { channel });
@@ -1304,10 +1378,13 @@ impl HearthApp {
     }
 
     fn leave_call(&mut self, client: &Client) {
+        self.cam.on = false;
         if let Some(s) = self.share.take() {
             s.stop();
         }
-        self.my_call = None;
+        if self.my_call.take().is_some() {
+            self.cue(Cue::CallLeave);
+        }
         client.send(&C2S::LeaveCall);
     }
 
@@ -1368,6 +1445,7 @@ impl HearthApp {
             if self.watching.insert(user) {
                 self.decoder_attempts.remove(&user);
                 c.send(&C2S::Watch { user });
+                self.cue(Cue::StreamJoin);
             }
         }
         self.focus_stream = Some(user);
@@ -1379,7 +1457,9 @@ impl HearthApp {
             c.send(&C2S::Unwatch { user });
             c.video.lock().unwrap().remove(&user);
         }
-        self.watching.remove(&user);
+        if self.watching.remove(&user) {
+            self.cue(Cue::StreamLeave);
+        }
         self.zooms.remove(&user);
         if self.focus_stream == Some(user) {
             self.focus_stream = None;
@@ -1523,6 +1603,10 @@ impl eframe::App for HearthApp {
         self.upkeep(&ctx);
         self.setup_upkeep(&ctx);
         self.soundboard_upkeep(&ctx);
+        self.music_upkeep();
+        self.cue_upkeep(&ctx);
+        self.camera_upkeep(&ctx);
+        self.camera_window(&ctx);
         self.update_upkeep(&ctx);
         self.test_talk();
         if let Some((f, i)) = self.test_play {
@@ -1566,11 +1650,12 @@ impl eframe::App for HearthApp {
             Some(s) => self.connection_screen(ui, s),
         }
         self.on_call_server(|s| s.golive_window(&ctx));
-        if self.test_person.is_some() {
+        if !self.test_people.is_empty() {
             self.test_stream_window(&ctx);
         } else {
             self.on_call_server(|s| s.test_stream_window(&ctx));
         }
+        self.on_call_server(|s| s.music_window(&ctx));
         self.settings_window(&ctx);
         self.crop_window(&ctx);
         self.server_settings_window(&ctx);
@@ -1651,6 +1736,14 @@ impl eframe::App for HearthApp {
         crate::dnd::stop();
         self.end_check();
         self.settings.save();
+        self.quiet_leave = true;
+        // Give the music player a moment to clear away its songs.
+        if let Some(gone) = self.music.take().map(|p| p.gone.clone()) {
+            let t = Instant::now();
+            while gone.lock().unwrap().is_none() && t.elapsed() < Duration::from_secs(1) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         self.end_away();
         self.disconnect();
         for c in self.every_client() {

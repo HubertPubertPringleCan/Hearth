@@ -26,6 +26,8 @@ pub struct Grabbed {
     pub title: String,
     /// Where the link itself starts (`…&t=90`), in seconds.
     pub start: f64,
+    /// How long it is, in seconds (0 when the site doesn't say).
+    pub seconds: f64,
 }
 
 /// A download under way: what it's doing, and its result once finished.
@@ -33,6 +35,8 @@ pub struct Grabbed {
 pub struct Grab {
     pub status: Arc<Mutex<String>>,
     pub result: Arc<Mutex<Option<Result<Grabbed, String>>>>,
+    /// What was found, known before it's all here: its title and length in seconds.
+    pub found: Arc<Mutex<Option<(String, f64)>>>,
     cancel: Arc<AtomicBool>,
     /// The running program's process group (0 = none).
     group: Arc<AtomicI32>,
@@ -43,13 +47,35 @@ impl Grab {
     pub fn start(url: &str, stem: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let url = url.to_string();
         let leftovers = stem.clone();
-        Self::spawn(leftovers, wake, move |g, wake| g.fetch(&url, &stem, wake))
+        Self::spawn(leftovers, wake, move |g, wake| g.fetch(&clean_link(&url)?, &stem, wake))
+    }
+
+    /// Fetch a song for the music player: a YouTube video, or the first one found for some words.
+    pub fn song(query: &crate::music::Query, stem: PathBuf) -> Self {
+        let what = query.for_ytdlp();
+        Self::spawn(stem.clone(), || {}, move |g, wake| g.fetch(&what, &stem, wake))
     }
 
     /// Fetch `seconds` of `url`'s picture (no sound, 4K at most) from `start` on, to `to`.
     pub fn clip(url: &str, start: f64, seconds: f64, to: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let url = url.to_string();
         Self::spawn(to.with_extension("part"), wake, move |g, wake| g.fetch_clip(&url, start, seconds, &to, wake))
+    }
+
+    /// Fetch the sound that belongs to the gameplay clip that's already here.
+    pub fn clip_sound(url: &str, wake: impl Fn() + Send + Sync + 'static) -> Self {
+        let url = url.to_string();
+        let to = crate::clip::sound_path();
+        let stem = to.with_file_name("sound-part");
+        Self::spawn(stem.clone(), wake, move |g, wake| {
+            let (start, seconds) = crate::clip::Clip::open(&crate::clip::path())?.span().ok_or("The gameplay video doesn't say where it starts.")?;
+            let got = g.fetch(&url, &stem, wake)?;
+            g.say(wake, "Cutting out its sound…");
+            let part = crate::media::unpack_sound(&got.file).and_then(|u| u.part(start, start + seconds));
+            let _ = std::fs::remove_file(&got.file);
+            crate::media::write_wav(&to, &part?).map_err(|e| format!("Couldn't save the sound: {e}"))?;
+            Ok(Grabbed { file: to, title: String::new(), start, seconds })
+        })
     }
 
     fn spawn(
@@ -60,6 +86,7 @@ impl Grab {
         let g = Grab {
             status: Arc::new(Mutex::new("Starting…".into())),
             result: Arc::new(Mutex::new(None)),
+            found: Arc::default(),
             cancel: Arc::new(AtomicBool::new(false)),
             group: Arc::new(AtomicI32::new(0)),
         };
@@ -97,9 +124,8 @@ impl Grab {
     }
 
     fn fetch(&self, url: &str, stem: &Path, wake: &dyn Fn()) -> Result<Grabbed, String> {
-        let url = clean_link(url)?;
         let tool = self.tool(false, wake)?.0;
-        let first = match self.run(&tool, &url, stem, None, wake) {
+        let first = match self.run(&tool, url, stem, None, wake) {
             Ok(g) => return Ok(g),
             Err(e) => e,
         };
@@ -111,7 +137,7 @@ impl Grab {
         // Refused: try with the newest yt-dlp and a JavaScript engine.
         let tool = self.tool(true, wake)?.0;
         let js = self.quickjs(wake)?;
-        self.run(&tool, &url, stem, Some(&js), wake).map_err(|e| {
+        self.run(&tool, url, stem, Some(&js), wake).map_err(|e| {
             crate::settings::log_line(&format!("soundboard link, second try: {e}"));
             explain(&e)
         })
@@ -174,7 +200,7 @@ impl Grab {
         }
         crate::clip::Clip::open(part)?;
         std::fs::rename(part, to).map_err(|e| e.to_string())?;
-        Ok(Grabbed { file: to.to_path_buf(), title: String::new(), start })
+        Ok(Grabbed { file: to.to_path_buf(), title: String::new(), start, seconds })
     }
 
     /// Where the list of a video's pieces is (its best picture up to 4K).
@@ -313,7 +339,7 @@ impl Grab {
             .args(["--socket-timeout", "15", "--retries", "3", "--max-filesize", "1G"])
             .args(["--match-filters", &format!("!is_live & duration<=?{LONGEST}")])
             .args(["-f", "bestaudio[acodec=opus]/bestaudio/best"])
-            .args(["--print", "before_dl:HEARTH-INFO [%(title)j,%(start_time|0)s]", "--print", "after_move:HEARTH-FILE %(filepath)s"])
+            .args(["--print", "before_dl:HEARTH-INFO [%(title)j,%(start_time|0)s,%(duration|0)s]", "--print", "after_move:HEARTH-FILE %(filepath)s"])
             .args(["--progress", "--newline", "--progress-template", "download:HEARTH-PCT %(progress._percent_str)s"])
             .arg("--no-js-runtimes");
         if let Some(js) = js {
@@ -338,12 +364,13 @@ impl Grab {
             let _ = stderr.read_to_end(&mut b);
             String::from_utf8_lossy(&b).to_string()
         });
-        let (mut file, mut title, mut start) = (None, String::new(), 0.0);
+        let (mut file, mut title, mut start, mut seconds) = (None, String::new(), 0.0, 0.0);
         for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
             if let Some(p) = line.strip_prefix("HEARTH-PCT ") {
                 self.say(wake, format!("Downloading the sound… {}", p.trim()));
             } else if let Some(i) = line.strip_prefix("HEARTH-INFO ") {
-                (title, start) = parse_info(i);
+                (title, start, seconds) = parse_info(i);
+                *self.found.lock().unwrap() = Some((title.clone(), seconds));
             } else if let Some(f) = line.strip_prefix("HEARTH-FILE ") {
                 file = Some(PathBuf::from(f));
             }
@@ -352,7 +379,7 @@ impl Grab {
         self.group.store(0, Ordering::Relaxed);
         let errors = errors.join().unwrap_or_default();
         match file.filter(|f| ok && f.is_file()) {
-            Some(file) => Ok(Grabbed { file, title, start }),
+            Some(file) => Ok(Grabbed { file, title, start, seconds }),
             None if ok => Err("skipped".into()),
             None => Err(errors.lines().rev().find(|l| l.starts_with("ERROR")).unwrap_or("ERROR: yt-dlp stopped").to_string()),
         }
@@ -395,10 +422,10 @@ fn find_sum(list: &str, asset: &str) -> Option<String> {
     })
 }
 
-/// `["Title",90]`, as asked for in `run`.
-fn parse_info(json: &str) -> (String, f64) {
+/// `["Title",90,212]`, as asked for in `run`.
+fn parse_info(json: &str) -> (String, f64, f64) {
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-    (v[0].as_str().unwrap_or("").trim().to_string(), v[1].as_f64().unwrap_or(0.0).max(0.0))
+    (v[0].as_str().unwrap_or("").trim().to_string(), v[1].as_f64().unwrap_or(0.0).max(0.0), v[2].as_f64().unwrap_or(0.0).max(0.0))
 }
 
 /// Whether a newer yt-dlp and a JavaScript engine could help, or the answer would be the same.
@@ -456,8 +483,8 @@ mod tests {
         let list = format!("{}  yt-dlp\n{s}  yt-dlp_linux\n", "b".repeat(64));
         assert_eq!(find_sum(&list, "yt-dlp_linux"), Some(s));
         assert_eq!(find_sum(&list, "yt-dlp_macos"), None);
-        assert_eq!(parse_info(r#"["A \"title\"",90]"#), ("A \"title\"".into(), 90.0));
-        assert_eq!(parse_info(r#"["x",0]"#), ("x".into(), 0.0));
+        assert_eq!(parse_info(r#"["A \"title\"",90,212.5]"#), ("A \"title\"".into(), 90.0, 212.5));
+        assert_eq!(parse_info(r#"["x",0]"#), ("x".into(), 0.0, 0.0));
     }
 
     /// Needs the internet: `cargo test -- --ignored`.

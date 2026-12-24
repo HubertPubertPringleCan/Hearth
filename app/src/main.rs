@@ -8,6 +8,11 @@ mod anim;
 mod audio;
 mod client;
 mod clip;
+mod cues;
+mod camera;
+mod denoise;
+mod effects;
+mod net;
 mod dm;
 mod door;
 mod grab;
@@ -15,6 +20,7 @@ mod guests;
 mod hosting;
 mod media;
 mod mesh;
+mod music;
 mod natpmp;
 mod netcheck;
 mod opus;
@@ -239,7 +245,7 @@ fn main() {
         return;
     }
     if let Some(addr) = args.iter().position(|a| a == "--test-person").and_then(|i| args.get(i + 1)) {
-        let bot = testbot::TestPerson::start(addr, "", testbot::TestVideo::from_env(), egui::Context::default());
+        let bot = testbot::TestPerson::start(addr, "", None, testbot::TestVideo::from_env(), egui::Context::default());
         let secs: u64 = args.iter().position(|a| a == "--for").and_then(|i| args.get(i + 1)).and_then(|s| s.parse().ok()).unwrap_or(30);
         std::thread::sleep(std::time::Duration::from_secs(secs));
         println!("test person: {}", bot.status.lock().unwrap());

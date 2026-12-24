@@ -10,7 +10,11 @@ pub const FRAME_SAMPLES: usize = 960;
 /// Voice bitrate in bits per second.
 pub const VOICE_BITRATE: i32 = 64_000;
 
+/// Music (mono) at this rate is hard to tell from the original.
+pub const MUSIC_BITRATE: i32 = 96_000;
+
 const OPUS_APPLICATION_VOIP: c_int = 2048;
+const OPUS_APPLICATION_AUDIO: c_int = 2049;
 const OPUS_SET_BITRATE_REQUEST: c_int = 4002;
 
 type EncCreate = unsafe extern "C" fn(i32, c_int, c_int, *mut c_int) -> *mut c_void;
@@ -57,13 +61,21 @@ unsafe impl Send for Encoder {}
 
 impl Encoder {
     pub fn new() -> Option<Self> {
+        Self::made_for(OPUS_APPLICATION_VOIP, VOICE_BITRATE)
+    }
+
+    pub fn music() -> Option<Self> {
+        Self::made_for(OPUS_APPLICATION_AUDIO, MUSIC_BITRATE)
+    }
+
+    fn made_for(what: c_int, bitrate: i32) -> Option<Self> {
         let l = lib()?;
         let mut err = 0;
-        let e = unsafe { (l.enc_create)(SAMPLE_RATE, 1, OPUS_APPLICATION_VOIP, &mut err) };
+        let e = unsafe { (l.enc_create)(SAMPLE_RATE, 1, what, &mut err) };
         if e.is_null() || err != 0 {
             return None;
         }
-        unsafe { (l.enc_ctl)(e, OPUS_SET_BITRATE_REQUEST, VOICE_BITRATE as c_int) };
+        unsafe { (l.enc_ctl)(e, OPUS_SET_BITRATE_REQUEST, bitrate as c_int) };
         Some(Self(e))
     }
 

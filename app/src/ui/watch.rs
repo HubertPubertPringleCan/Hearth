@@ -4,6 +4,7 @@
 use super::video::{Look, VideoRenderer};
 use super::*;
 use crate::media::VideoFrame;
+use crate::settings::{Tune, OWN_SIZE, QUALITIES};
 use egui::{pos2, Pos2, Rect, Response, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use std::sync::Mutex;
 
@@ -91,7 +92,7 @@ pub enum Place {
 /// Draw a stream into `rect` and let the mouse zoom and move it: wheel and double-click zoom,
 /// dragging with any button moves.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn surface(ui: &mut Ui, rect: Rect, id: egui::Id, video: &VideoRenderer, place: Place, picture: Option<(Picture, Vec2)>, zoom: &mut Zoom, sharpen: bool, smooth: bool) -> Response {
+pub(super) fn surface(ui: &mut Ui, rect: Rect, id: egui::Id, video: &VideoRenderer, place: Place, picture: Option<(Picture, Vec2)>, zoom: &mut Zoom, tune: Tune) -> Response {
     let mut resp = ui.interact(rect, id, Sense::click_and_drag());
     let Some((frame, size)) = picture else { return resp };
     let pointer = resp.hover_pos();
@@ -112,8 +113,8 @@ pub(super) fn surface(ui: &mut Ui, rect: Rect, id: egui::Id, video: &VideoRender
         resp = resp.on_hover_and_drag_cursor(if resp_dragging(ui, id) { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
     }
     let (r, part) = zoom.view(rect, size);
-    video.paint(&ui.painter_at(rect), r, Look { part, sharpen, smooth }, place, frame);
-    if smooth {
+    video.paint(&ui.painter_at(rect), r, Look { part, tune }, place, frame);
+    if tune.frames {
         // New pictures in between: on every update of the screen.
         ui.ctx().request_repaint();
     }
@@ -130,8 +131,8 @@ pub(super) enum Press {
     Watch,
     Stop,
     Zoom,
-    Sharpen,
-    Smooth,
+    /// New settings for upscaling and frame generation.
+    Tune(Tune),
     PopOut,
     PutBack,
     FullScreen,
@@ -142,18 +143,29 @@ pub(super) enum Press {
     Volume(f32),
 }
 
+/// The sound of a stream you watch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Sound {
+    /// Your own stream.
+    Mine,
+    /// It's shared without sound.
+    Silent,
+    At(f32),
+}
+
 pub(super) struct Buttons<'a> {
     pub zoomed: bool,
-    pub sharpen: bool,
-    pub smooth: bool,
+    pub tune: Tune,
+    /// The size that's received, and as shown.
+    pub size: Option<Vec2>,
     pub full: bool,
-    pub volume: Option<f32>,
+    pub sound: Sound,
     /// Buttons only some places have, right to left.
     pub extra: &'a [(&'static str, &'static str, Press)],
 }
 
 /// The row of buttons at the bottom right of a stream.
-pub(super) fn buttons(ui: &mut Ui, rect: Rect, b: &Buttons) -> Option<Press> {
+pub(super) fn buttons(ui: &mut Ui, rect: Rect, id: egui::Id, b: &Buttons) -> Option<Press> {
     let mut pressed = None;
     let row = Rect::from_min_max(pos2(rect.left() + 8.0, rect.bottom() - 42.0), pos2(rect.right() - 8.0, rect.bottom() - 8.0));
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -173,27 +185,263 @@ pub(super) fn buttons(ui: &mut Ui, rect: Rect, b: &Buttons) -> Option<Press> {
     button(ui, if b.full { "Leave full screen" } else { "Full screen" }, "Esc leaves full screen", b.full, Press::FullScreen);
     if roomy {
         button(ui, if b.zoomed { "Zoom out" } else { "Zoom" }, "Also: double-click or the mouse wheel. Drag to move around.", b.zoomed, Press::Zoom);
-        button(
-            ui,
-            "Smooth",
-            "Smooth motion: your graphics card makes extra pictures in between, up to your monitor's refresh rate. Shows the stream one picture later; fast or busy scenes can shimmer a little.",
-            b.smooth,
-            Press::Smooth,
-        );
-        button(ui, "Sharpen", "Upscale and sharpen on your graphics card (AMD FSR 1): makes a 720p or 1080p stream look crisper on a bigger window", b.sharpen, Press::Sharpen);
-        if let Some(v) = b.volume {
-            let mut p = v * 100.0;
-            Frame::new().fill(Color32::from_black_alpha(200)).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(6, 2)).show(ui, |ui| {
-                ui.label(RichText::new(format!("{p:.0}%")).size(11.0));
-                ui.spacing_mut().slider_width = 90.0;
-                if ui.add(egui::Slider::new(&mut p, 0.0..=200.0).show_value(false)).changed() {
-                    pressed = Some(Press::Volume(p / 100.0));
-                }
-                ui.label("🔊");
-            });
+    }
+    let open = panel_open(ui.ctx(), id);
+    let mut now = open;
+    if b.sound != Sound::Mine {
+        let v = if let Sound::At(v) = b.sound { v } else { 0.0 };
+        let (icon, tip) = match b.sound {
+            Sound::Silent => ("🔇", "This stream is shared without sound"),
+            _ if v <= 0.0 => ("🔇", "Volume (only for you)"),
+            _ => ("🔊", "Volume (only for you)"),
+        };
+        let fill = if open == Some(Panel::Volume) { c_accent_dark() } else { Color32::from_black_alpha(200) };
+        let icon = egui::Button::new(RichText::new(icon).size(14.0)).fill(fill).min_size(vec2(30.0, 28.0));
+        let r = ui.add_enabled(b.sound != Sound::Silent, icon).on_hover_text(tip).on_disabled_hover_text(tip);
+        if r.clicked() {
+            now = if open == Some(Panel::Volume) { None } else { Some(Panel::Volume) };
+        }
+        if open == Some(Panel::Volume) && b.sound != Sound::Silent {
+            if let Some(v) = volume_panel(ui.ctx(), rect, r.rect, id, v) {
+                pressed = Some(Press::Volume(v));
+            }
         }
     }
+    if roomy {
+        let mut t = b.tune;
+        for (label, tip, on, menu, all) in [
+            ("Frame gen", "Pictures made in between by your graphics card", b.tune.frames.then(|| times_name(b.tune.times)), Panel::FramesMenu, Panel::Frames),
+            ("Upscaling", "Upscaled and sharpened by your graphics card", b.tune.upscale.then(|| quality_name(&b.tune)), Panel::UpscaleMenu, Panel::Upscale),
+        ] {
+            let is_open = open == Some(menu) || open == Some(all);
+            let text = match &on {
+                Some(v) if rect.width() > 680.0 => format!("{label}: {v} ⏷"),
+                _ => format!("{label} ⏷"),
+            };
+            let fill = if on.is_some() || is_open { c_accent_dark() } else { Color32::from_black_alpha(200) };
+            let r = ui.add(egui::Button::new(RichText::new(text).size(13.0)).fill(fill).min_size(vec2(0.0, 28.0)));
+            if open == Some(menu) {
+                match tune_menu(ui.ctx(), rect, r.rect, id, menu, &mut t) {
+                    Menu::Open => {}
+                    Menu::Close => now = None,
+                    Menu::More => now = Some(all),
+                }
+            }
+            if r.clicked() {
+                now = if is_open { None } else { Some(menu) };
+            }
+            if !is_open {
+                r.on_hover_text(tip);
+            }
+        }
+        if let Some(which) = open {
+            if matches!(which, Panel::Upscale | Panel::Frames) && tune_panel(ui.ctx(), rect, id, which, &mut t, b.size) {
+                now = None;
+            }
+            if t != b.tune {
+                pressed = Some(Press::Tune(t));
+            }
+        }
+    }
+    if now != open {
+        ui.ctx().data_mut(|d| d.insert_temp(id.with("panel"), now));
+    }
     pressed
+}
+
+/// The volume slider above its icon.
+fn volume_panel(ctx: &egui::Context, within: Rect, icon: Rect, id: egui::Id, v: f32) -> Option<f32> {
+    let mut new = None;
+    egui::Area::new(id.with("volume")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(icon.center_top() - vec2(0.0, 6.0)).constrain_to(within).show(ctx, |ui| {
+        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = 130.0;
+                let mut p = v * 100.0;
+                if ui.add(egui::Slider::new(&mut p, 0.0..=200.0).show_value(false)).changed() {
+                    new = Some(p / 100.0);
+                }
+                ui.add_sized([42.0, 18.0], egui::Label::new(format!("{p:.0} %")));
+                let off = v <= 0.0;
+                if ui.small_button(if off { "Unmute" } else { "Mute" }).clicked() {
+                    new = Some(if off { 1.0 } else { 0.0 });
+                }
+            });
+        });
+    });
+    new
+}
+
+/// The settings open on a stream.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Panel {
+    /// The dropdowns, and all settings of each.
+    UpscaleMenu,
+    FramesMenu,
+    Upscale,
+    Frames,
+    Volume,
+}
+
+pub(super) fn panel_open(ctx: &egui::Context, id: egui::Id) -> Option<Panel> {
+    // Test hook: HEARTH_TEST_PANEL=upscale|frames|upscale-menu|frames-menu|volume has it open.
+    match std::env::var("HEARTH_TEST_PANEL").as_deref() {
+        Ok("upscale") => return Some(Panel::Upscale),
+        Ok("frames") => return Some(Panel::Frames),
+        Ok("upscale-menu") => return Some(Panel::UpscaleMenu),
+        Ok("frames-menu") => return Some(Panel::FramesMenu),
+        Ok("volume") => return Some(Panel::Volume),
+        _ => {}
+    }
+    ctx.data(|d| d.get_temp::<Option<Panel>>(id.with("panel"))).flatten()
+}
+
+fn times_name(times: u8) -> String {
+    if times == 0 { "Max".into() } else { format!("{times}×") }
+}
+
+fn quality_name(t: &Tune) -> String {
+    QUALITIES.get(t.quality as usize).map_or_else(|| format!("{:.2}×", t.scale), |q| q.0.to_string())
+}
+
+enum Menu {
+    Open,
+    Close,
+    More,
+}
+
+/// The dropdown above a button: off, the levels, and the way to all settings.
+fn tune_menu(ctx: &egui::Context, within: Rect, button: Rect, id: egui::Id, which: Panel, t: &mut Tune) -> Menu {
+    let mut then = Menu::Open;
+    let frames = which == Panel::FramesMenu;
+    // (Name, what it says beside it, the settings with it chosen.)
+    let mut rows: Vec<(String, &str, Tune)> = Vec::new();
+    if frames {
+        rows.push(("Off".into(), "", Tune { frames: false, ..*t }));
+        rows.extend((2..=6).map(|n| (times_name(n), "", Tune { frames: true, times: n, ..*t })));
+        rows.push((times_name(0), "all your screen can show", Tune { frames: true, times: 0, ..*t }));
+    } else {
+        rows.push(("Off".into(), "", Tune { upscale: false, ..*t }));
+        let says = ["lightest", "", "best picture"];
+        rows.extend(QUALITIES.iter().zip(says).enumerate().map(|(i, (q, s))| (q.0.to_string(), s, Tune { upscale: true, quality: i as u8, ..*t })));
+        if t.quality >= OWN_SIZE {
+            rows.push((quality_name(t), "your own size", Tune { upscale: true, ..*t }));
+        }
+    }
+    let area = egui::Area::new(id.with("tune menu")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(button.center_top() - vec2(0.0, 6.0)).constrain_to(within).show(ctx, |ui| {
+        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(6)).show(ui, |ui| {
+            ui.set_width(if frames { 206.0 } else { 186.0 });
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let before = *t;
+            for (name, says, with) in &rows {
+                let row = egui::Button::selectable(before == *with, RichText::new(name).size(13.5).color(ui.visuals().strong_text_color()));
+                let r = ui.add(row.right_text(RichText::new(*says).size(11.0).color(c_muted())).min_size(vec2(ui.available_width(), 25.0)));
+                if r.clicked() {
+                    *t = *with;
+                    then = Menu::Close;
+                }
+            }
+            ui.separator();
+            if ui.add_sized([ui.available_width(), 25.0], egui::Button::new(RichText::new("More settings…").size(12.5)).frame(false)).clicked() {
+                then = Menu::More;
+            }
+        });
+    });
+    // A press anywhere else closes it (the button does that itself).
+    let away = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()).is_some_and(|p| !area.response.rect.contains(p) && !button.contains(p));
+    if away && matches!(then, Menu::Open) {
+        then = Menu::Close;
+    }
+    then
+}
+
+/// The sliders. True: close it.
+fn tune_panel(ctx: &egui::Context, rect: Rect, id: egui::Id, which: Panel, t: &mut Tune, size: Option<Vec2>) -> bool {
+    let mut close = false;
+    let note = |ui: &mut Ui, text: &str| {
+        ui.add(egui::Label::new(RichText::new(text).size(11.0).color(c_muted())).wrap());
+    };
+    egui::Area::new(id.with("tune")).order(egui::Order::Foreground).pivot(Align2::RIGHT_BOTTOM).fixed_pos(rect.right_bottom() + vec2(-8.0, -50.0)).constrain_to(rect).show(ctx, |ui| {
+        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+            ui.set_width(300.0);
+            ui.spacing_mut().slider_width = 170.0;
+            ui.horizontal(|ui| {
+                let (on, name) = match which {
+                    Panel::Upscale => (&mut t.upscale, "Upscaling"),
+                    _ => (&mut t.frames, "Frame generation"),
+                };
+                ui.label(RichText::new(name).strong());
+                ui.selectable_value(on, true, "On");
+                ui.selectable_value(on, false, "Off");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = ui.small_button("✖").on_hover_text("Close").clicked();
+                    if ui.small_button("Reset").on_hover_text("Back to how these settings came").clicked() {
+                        let d = Tune::default();
+                        *t = match which {
+                            Panel::Upscale => Tune { quality: d.quality, scale: d.scale, sharpness: d.sharpness, ..*t },
+                            _ => Tune { times: d.times, blocks: d.blocks, blend: d.blend, keep_still: d.keep_still, ..*t },
+                        };
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            match which {
+                Panel::Upscale => ui.add_enabled_ui(t.upscale, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        for (i, q) in QUALITIES.iter().enumerate() {
+                            ui.selectable_value(&mut t.quality, i as u8, q.0);
+                        }
+                        ui.selectable_value(&mut t.quality, OWN_SIZE, "Own size");
+                    });
+                    let own = t.quality >= OWN_SIZE;
+                    if let Some(q) = QUALITIES.get(t.quality as usize) {
+                        note(ui, &format!("Upscales to {:.0} % of the size it's shown at{}", q.1 * 100.0, if q.1 < 1.0 { ", then stretches. Less work for your graphics card." } else { "." }));
+                    }
+                    ui.add_enabled_ui(own, |ui| {
+                        ui.add(egui::Slider::new(&mut t.scale, 1.0..=4.0).step_by(0.05).fixed_decimals(2).suffix("×"));
+                    });
+                    if let (Some(s), true) = (size, own) {
+                        note(ui, &format!("{:.0}×{:.0} becomes {:.0}×{:.0}, then it's fitted to the window. At most twice the size it's shown at.", s.x, s.y, s.x * t.scale, s.y * t.scale));
+                    }
+                    ui.add_space(6.0);
+                    ui.label("Sharpness");
+                    let mut p = t.sharpness * 100.0;
+                    if ui.add(egui::Slider::new(&mut p, 0.0..=100.0).fixed_decimals(0).suffix(" %")).changed() {
+                        t.sharpness = p / 100.0;
+                    }
+                    note(ui, "High values also bring out blocks and noise in low-bitrate streams.");
+                }),
+                _ => ui.add_enabled_ui(t.frames, |ui| {
+                    ui.label("Pictures shown for each real one");
+                    let mut max = t.times == 0;
+                    if ui.checkbox(&mut max, "As many as your screen can show").changed() {
+                        t.times = if max { 0 } else { 2 };
+                    }
+                    ui.add_enabled_ui(!max, |ui| {
+                        let mut n = if max { 2 } else { t.times };
+                        if ui.add(egui::Slider::new(&mut n, 2..=6).suffix("×")).changed() {
+                            t.times = n;
+                        }
+                    });
+                    note(ui, "Never more than your screen's refresh rate. The stream is shown one picture later.");
+                    ui.add_space(6.0);
+                    ui.label("Motion detail");
+                    ui.add(egui::Slider::new(&mut t.blocks, 0..=3).show_value(false));
+                    note(ui, &format!("Follows pieces of {0}×{0} pixels. Smaller (left) catches small things and costs more; bigger (right) is steadier.", 4 << t.blocks));
+                    ui.add_space(6.0);
+                    ui.label("Blending");
+                    let mut p = t.blend * 100.0;
+                    if ui.add(egui::Slider::new(&mut p, 0.0..=100.0).fixed_decimals(0).suffix(" %")).changed() {
+                        t.blend = p / 100.0;
+                    }
+                    note(ui, "Low: crisp, but edges can jump. High: softer, but can leave ghosts.");
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut t.keep_still, "Keep still text and gauges sharp");
+                }),
+            };
+        });
+    });
+    close
 }
 
 /// A line of small text on a dark box.
@@ -212,9 +460,8 @@ pub(super) struct Pop {
     picture: Option<(Picture, Vec2)>,
     video: VideoRenderer,
     zoom: Zoom,
-    sharpen: bool,
-    smooth: bool,
-    volume: Option<f32>,
+    tune: Tune,
+    sound: Sound,
     full: bool,
     pressed: Vec<Press>,
     drawn: u32,
@@ -231,28 +478,34 @@ fn pop_ui(ui: &mut Ui, pop: &Mutex<Pop>) {
     let mut p = pop.lock().unwrap();
     let rect = ctx.content_rect();
     ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
-    let (video, picture, sharpen, smooth) = (p.video.clone(), p.picture.clone(), p.sharpen, p.smooth);
+    let (video, picture, tune) = (p.video.clone(), p.picture.clone(), p.tune);
     let mut zoom = p.zoom;
     if picture.is_none() {
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Connecting to the stream…", FontId::proportional(15.0), c_muted());
     }
     let size = picture.as_ref().map(|x| x.1);
-    let resp = surface(ui, rect, ui.scope_id().with("surface"), &video, Place::Window, picture, &mut zoom, sharpen, smooth);
+    let id = ui.scope_id().with("surface");
+    let resp = surface(ui, rect, id, &video, Place::Window, picture, &mut zoom, tune);
     // The controls hide when the mouse rests or leaves.
     let resting = ctx.input(|i| i.pointer.time_since_last_movement()) > 2.5;
-    if ctx.input(|i| i.pointer.has_pointer()) && !resting {
+    if panel_open(&ctx, id).is_some() || (ctx.input(|i| i.pointer.has_pointer()) && !resting) {
         ctx.request_repaint_after(Duration::from_millis(500));
         caption(ui, rect.left_top() + vec2(10.0, 10.0), &p.title);
         caption(ui, rect.left_bottom() + vec2(10.0, -72.0), &p.stats);
-        let b = Buttons { zoomed: zoom.is_in(), sharpen, smooth, full: p.full, volume: p.volume, extra: &[("Back to Hearth", "Put the stream back into the main window", Press::PutBack)] };
-        match buttons(ui, rect, &b) {
+        let b = Buttons { zoomed: zoom.is_in(), tune, size, full: p.full, sound: p.sound, extra: &[("Back to Hearth", "Put the stream back into the main window", Press::PutBack)] };
+        match buttons(ui, rect, id, &b) {
             Some(Press::Zoom) => {
                 if let Some(size) = size {
                     zoom.toggle(rect, size, rect.center());
                 }
             }
             Some(Press::FullScreen) => p.full = !p.full,
-            Some(x) => p.pressed.push(x),
+            Some(x) => {
+                if let Press::Tune(t) = x {
+                    p.tune = t;
+                }
+                p.pressed.push(x);
+            }
             None => {}
         }
     } else if resp.hovered() && resting && p.full {
@@ -297,6 +550,7 @@ impl HearthApp {
         if self.watching.insert(user) {
             self.decoder_attempts.remove(&user);
             client.send(&C2S::Watch { user });
+            self.cue(crate::cues::Cue::StreamJoin);
         }
         let zoom = self.zooms.remove(&user).unwrap_or_default();
         let pop = Pop {
@@ -305,9 +559,8 @@ impl HearthApp {
             picture: None,
             video: self.video.clone(),
             zoom,
-            sharpen: self.settings.stream_sharpen,
-            smooth: self.settings.stream_smooth,
-            volume: None,
+            tune: self.settings.stream,
+            sound: Sound::Silent,
             full: false,
             pressed: Vec::new(),
             drawn: 0,
@@ -340,12 +593,11 @@ impl HearthApp {
                 match press {
                     Press::Stop => self.unwatch(user),
                     Press::PutBack => back = true,
-                    Press::Sharpen => self.toggle_sharpen(),
-                    Press::Smooth => self.toggle_smooth(),
+                    Press::Tune(t) => self.set_tune(*t),
                     Press::Volume(v) => {
                         if let Some(m) = &member {
                             self.settings.stream_volumes.insert(Self::member_key(m), *v);
-                            self.settings.save();
+                            self.unsaved = Some(Instant::now());
                         }
                     }
                     _ => {}
@@ -376,9 +628,8 @@ impl HearthApp {
                 let mut p = pop.lock().unwrap();
                 p.picture = self.stream_picture(user).map(|(f, size, _, _)| (f, size));
                 p.stats = self.stream_stats(user, &info);
-                p.sharpen = self.settings.stream_sharpen;
-                p.smooth = self.settings.stream_smooth;
-                p.volume = info.audio.then(|| *self.settings.stream_volumes.get(&Self::member_key(&m)).unwrap_or(&1.0));
+                p.tune = self.settings.stream;
+                p.sound = self.stream_sound(&m, &info);
                 p.title.clone()
             };
             let builder = ViewportBuilder::default().with_title(title).with_app_id("hearth").with_inner_size([1120.0, 630.0]).with_min_inner_size([360.0, 220.0]);
@@ -388,14 +639,16 @@ impl HearthApp {
         }
     }
 
-    pub(super) fn toggle_sharpen(&mut self) {
-        self.settings.stream_sharpen = !self.settings.stream_sharpen;
-        self.settings.save();
+    pub(super) fn stream_sound(&self, m: &Member, info: &StreamInfo) -> Sound {
+        if !info.audio {
+            return Sound::Silent;
+        }
+        Sound::At(*self.settings.stream_volumes.get(&Self::member_key(m)).unwrap_or(&1.0))
     }
 
-    pub(super) fn toggle_smooth(&mut self) {
-        self.settings.stream_smooth = !self.settings.stream_smooth;
-        self.settings.save();
+    pub(super) fn set_tune(&mut self, t: Tune) {
+        self.settings.stream = t.clean();
+        self.unsaved = Some(Instant::now());
     }
 
     /// "1920×1080 · showing 60 fps (receiving 60) · 8.0 Mbps".
@@ -411,7 +664,7 @@ impl HearthApp {
             info.width,
             info.height,
             made.unwrap_or(fps),
-            if made.is_some() { "smoothed, " } else { "" },
+            if made.is_some() { "frame gen, " } else { "" },
             recv,
             kbps / 1000.0,
             if lost > 0 { format!(" · {lost} skipped here") } else { String::new() },

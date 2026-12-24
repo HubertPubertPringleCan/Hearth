@@ -4,12 +4,13 @@
 //! that is 12 MB per picture instead of 33 MB, uploaded once instead of copied three times.
 //!
 //! Whoever watches can also have the picture made better on their own graphics card, whatever
-//! quality is being sent: "sharpen" (AMD's FSR 1 upscaler) and "smooth motion" (pictures made in
-//! between the real ones, following what moves). Neither costs the person sharing anything.
+//! quality is being sent: upscaling (AMD's FSR 1) and frame generation (pictures made in between the
+//! real ones, following what moves). `Tune` has their settings. Neither costs the person sharing anything.
 
 use super::shaders;
 use super::watch::Place;
 use crate::media::{nv12_size, VideoFrame};
+use crate::settings::Tune;
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
 use egui::{Painter, Rect};
@@ -22,18 +23,16 @@ use std::time::{Duration, Instant};
 pub struct Look {
     /// The part of the picture to show: left, top, width and height, from 0 to 1.
     pub part: [f32; 4],
-    pub sharpen: bool,
-    pub smooth: bool,
+    pub tune: Tune,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { part: [0.0, 0.0, 1.0, 1.0], sharpen: false, smooth: false }
+        Look { part: [0.0, 0.0, 1.0, 1.0], tune: Tune::default() }
     }
 }
 
-/// Blocks of 8 pixels at the finest step; each coarser step doubles that.
-const FINEST: i32 = 1;
+/// Blocks of 4 pixels times two to this power at the coarsest step; `Tune::blocks` is the finest.
 const COARSEST: i32 = 5;
 /// Longer than this between two pictures is a pause (a still screen), not motion.
 const PAUSE: Duration = Duration::from_millis(110);
@@ -69,8 +68,13 @@ struct StreamTextures {
     motion: Vec<Canvas>,
     motion_for: u64,
     between: Option<Canvas>,
+    /// Which one that is: picture, time and settings.
+    between_is: Option<(u64, f32, Tune)>,
     large: Option<Canvas>,
+    sharp: Option<Canvas>,
     pace: Option<Pace>,
+    /// The picture and time shown last.
+    at: Option<(u64, f32)>,
 }
 
 struct Programs {
@@ -333,23 +337,24 @@ impl Gl {
     }
 
     /// Find what moved between the two pictures.
-    unsafe fn find_motion(&self, gl: &glow::Context, st: &mut StreamTextures) -> Result<(), String> {
+    unsafe fn find_motion(&self, gl: &glow::Context, st: &mut StreamTextures, tune: &Tune) -> Result<(), String> {
         unsafe {
+            let finest = (tune.blocks as i32).min(COARSEST - 1);
             let (w, h) = (st.size.0 as i32, st.size.1 as i32);
             let grid = |level: i32| {
                 let block = 4 << level;
                 ((w + block - 1) / block, (h + block - 1) / block)
             };
-            if st.motion.first().is_none_or(|c| c.size != grid(COARSEST)) || st.motion.last().is_none_or(|c| c.size != grid(FINEST)) {
+            if st.motion.first().is_none_or(|c| c.size != grid(COARSEST)) || st.motion.last().is_none_or(|c| c.size != grid(finest)) || st.motion.len() != (COARSEST - finest + 1) as usize {
                 for c in st.motion.drain(..) {
                     c.delete(gl);
                 }
-                for level in (FINEST..=COARSEST).rev() {
+                for level in (finest..=COARSEST).rev() {
                     st.motion.push(Canvas::new(gl, grid(level), true)?);
                 }
             }
             let (Some(new), Some(old)) = (&st.colour[st.newest], &st.colour[1 - st.newest]) else { return Err("no pictures".into()) };
-            for (i, level) in (FINEST..=COARSEST).rev().enumerate() {
+            for (i, level) in (finest..=COARSEST).rev().enumerate() {
                 let coarse = st.motion[i.saturating_sub(1)].tex;
                 // Never read what's being drawn: the first step has nothing coarser to look at.
                 let coarse = if i == 0 { old.tex } else { coarse };
@@ -367,10 +372,16 @@ impl Gl {
     }
 
     /// The picture at `t` between the last two, as a texture.
-    unsafe fn between(&self, gl: &glow::Context, st: &mut StreamTextures, t: f32) -> Result<glow::Texture, String> {
+    unsafe fn between(&self, gl: &glow::Context, st: &mut StreamTextures, t: f32, tune: &Tune) -> Result<glow::Texture, String> {
         unsafe {
-            if st.motion_for != st.seq || st.motion.is_empty() {
-                self.find_motion(gl, st)?;
+            if let (Some(is), Some(c)) = (st.between_is, &st.between) {
+                if is == (st.seq, t, *tune) {
+                    return Ok(c.tex);
+                }
+            }
+            let other_blocks = st.between_is.is_some_and(|b| b.2.blocks != tune.blocks);
+            if st.motion_for != st.seq || st.motion.is_empty() || other_blocks {
+                self.find_motion(gl, st, tune)?;
             }
             let size = (st.size.0 as i32, st.size.1 as i32);
             let to = Canvas::ensure(gl, &mut st.between, size)?;
@@ -380,24 +391,56 @@ impl Gl {
                 self.p.between,
                 &[old.tex, new.tex, st.motion.last().unwrap().tex],
                 &Target::Canvas(to),
-                &[("u_size", &[size.0 as f32, size.1 as f32]), ("u_t", &[t])],
+                &[("u_size", &[size.0 as f32, size.1 as f32]), ("u_t", &[t]), ("u_mix", &[4f32.powf(tune.blend * 2.0 - 1.0)]), ("u_still", &[tune.keep_still as u8 as f32])],
             );
+            st.between_is = Some((st.seq, t, *tune));
             Ok(to.tex)
         }
     }
 
-    /// Draw `tex` (a picture of the stream's size) to `to`, upscaled and sharpened.
-    unsafe fn upscale(&self, gl: &glow::Context, st: &mut StreamTextures, tex: glow::Texture, part: [f32; 4], out: (i32, i32), to: &Target) -> Result<(), String> {
+    /// Draw `tex` (a picture of the stream's size) to `to`, upscaled and sharpened. `shown`: how
+    /// big it is there.
+    unsafe fn upscale(&self, gl: &glow::Context, st: &mut StreamTextures, tex: glow::Texture, part: [f32; 4], shown: (i32, i32), tune: &Tune, to: &Target) -> Result<(), String> {
         unsafe {
+            let out = upscaled(st.size, part, shown, tune);
             let large = Canvas::ensure(gl, &mut st.large, out)?;
             let size = [st.size.0 as f32, st.size.1 as f32];
             // Shown smaller than it is: nothing to upscale, only sharpen.
             let grows = out.0 as f32 > size[0] * part[2] * 1.02;
             let p = if grows { self.p.easu } else { self.p.copy };
             self.draw(gl, p, &[tex], &Target::Canvas(large), &[("u_part", &part), ("u_size", &size)]);
-            self.draw(gl, self.p.rcas, &[large.tex], to, &[("u_size", &[out.0 as f32, out.1 as f32])]);
+            let set: &[(&str, &[f32])] = &[("u_size", &[out.0 as f32, out.1 as f32]), ("u_sharp", &[tune.sharpness])];
+            if out == shown {
+                self.draw(gl, self.p.rcas, &[large.tex], to, set);
+            } else {
+                let sharp = Canvas::ensure(gl, &mut st.sharp, out)?;
+                self.draw(gl, self.p.rcas, &[large.tex], &Target::Canvas(sharp), set);
+                self.draw(gl, self.p.copy, &[sharp.tex], to, &[("u_part", &[0.0, 0.0, 1.0, 1.0])]);
+            }
             Ok(())
         }
+    }
+}
+
+/// How big a stream is made before it's shown at `shown`. With a size of one's own never more than
+/// twice that (nobody could see it); never smaller than what's received, unless it's shown so.
+pub(super) fn upscaled(size: (u32, u32), part: [f32; 4], shown: (i32, i32), tune: &Tune) -> (i32, i32) {
+    if shown.0 <= 0 || shown.1 <= 0 {
+        return shown;
+    }
+    let received = size.0 as f32 * part[2] / shown.0 as f32;
+    let k = match crate::settings::QUALITIES.get(tune.quality as usize) {
+        Some((_, k)) => k.max(received).min(1.0),
+        None => (received * tune.scale).min(2.0).min(8192.0 / shown.0.max(shown.1) as f32),
+    };
+    ((shown.0 as f32 * k).round().max(1.0) as i32, (shown.1 as f32 * k).round().max(1.0) as i32)
+}
+
+/// Where between two pictures to be when each real one becomes `times` pictures (0: anywhere).
+fn step(t: f32, times: u8) -> f32 {
+    match times {
+        0 => t,
+        n => (t * n as f32 + 0.02).floor().min(n as f32) / n as f32,
     }
 }
 
@@ -422,8 +465,11 @@ impl StreamTextures {
                 motion: Vec::new(),
                 motion_for: 0,
                 between: None,
+                between_is: None,
                 large: None,
+                sharp: None,
                 pace: None,
+                at: None,
             })
         }
     }
@@ -440,10 +486,11 @@ impl StreamTextures {
     unsafe fn delete_extras(&mut self, gl: &glow::Context) {
         unsafe {
             let [a, b] = &mut self.colour;
-            for c in [a.take(), b.take(), self.between.take(), self.large.take()].into_iter().flatten().chain(self.motion.drain(..)) {
+            for c in [a.take(), b.take(), self.between.take(), self.large.take(), self.sharp.take()].into_iter().flatten().chain(self.motion.drain(..)) {
                 c.delete(gl);
             }
             self.filled = 0;
+            self.between_is = None;
             self.pace = None;
         }
     }
@@ -505,11 +552,11 @@ impl VideoRenderer {
                 st.used = Instant::now();
                 let window = Target::Window { fbo: gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING), viewport };
                 let drew = g.show(gl, &mut st, &frame, look, &window);
-                if let Ok(made) = drew {
+                if let Ok((made, new)) = drew {
                     let mut shown = shown.lock().unwrap();
                     if made {
                         let s = shown.entry(id.0).or_insert_with(|| Shown { since: Instant::now(), count: 0, per_second: 0.0 });
-                        s.count += 1;
+                        s.count += new as u32;
                         let secs = s.since.elapsed().as_secs_f32();
                         if secs >= 1.0 {
                             *s = Shown { since: Instant::now(), count: 0, per_second: s.count as f32 / secs };
@@ -540,10 +587,12 @@ impl VideoRenderer {
 }
 
 impl Gl {
-    /// Returns whether smooth motion is adding pictures.
-    unsafe fn show(&mut self, gl: &glow::Context, st: &mut StreamTextures, frame: &Mutex<VideoFrame>, look: Look, window: &Target) -> Result<bool, String> {
+    /// Returns whether frame generation is adding pictures, and whether this one is another than
+    /// the last.
+    unsafe fn show(&mut self, gl: &glow::Context, st: &mut StreamTextures, frame: &Mutex<VideoFrame>, look: Look, window: &Target) -> Result<(bool, bool), String> {
         unsafe {
-            let smooth = look.smooth && !self.no_motion;
+            let tune = &look.tune;
+            let smooth = tune.frames && !self.no_motion;
             let mut fresh = false;
             {
                 let f = frame.lock().unwrap();
@@ -557,12 +606,12 @@ impl Gl {
                 }
             }
             if st.seq == 0 {
-                return Ok(false);
+                return Ok((false, false));
             }
-            if !look.sharpen && !smooth {
+            if !tune.upscale && !smooth {
                 st.delete_extras(gl);
                 self.draw(gl, self.p.convert, &[st.y, st.uv], window, &[("u_part", &look.part)]);
-                return Ok(false);
+                return Ok((false, fresh));
             }
             if !smooth {
                 st.pace = None;
@@ -572,16 +621,18 @@ impl Gl {
             }
             let newest = |st: &StreamTextures| st.colour[st.newest].as_ref().map(|c| c.tex).ok_or("no picture".to_string());
             let mut tex = newest(st)?;
-            let mut made = false;
+            let (mut made, mut new) = (false, fresh);
             if let Some(p) = &mut st.pace {
                 p.draws += 1;
                 // Only when the screen updates more often than the stream: otherwise there's no
                 // room for more pictures, and waiting for the next one would only add delay.
                 if p.draws_per_picture > 1.35 && st.filled == 2 {
-                    let t = p.at(Instant::now());
+                    let t = step(p.at(Instant::now()), tune.times);
                     made = true;
+                    new = st.at != Some((st.seq, t));
+                    st.at = Some((st.seq, t));
                     if t < 0.98 {
-                        match self.between(gl, st, t) {
+                        match self.between(gl, st, t, tune) {
                             Ok(b) => tex = b,
                             Err(e) => {
                                 self.no_motion = true;
@@ -592,12 +643,12 @@ impl Gl {
                 }
             }
             match window {
-                Target::Window { viewport, .. } if look.sharpen && viewport[2] > 0 && viewport[3] > 0 => {
-                    self.upscale(gl, st, tex, look.part, (viewport[2], viewport[3]), window)?
+                Target::Window { viewport, .. } if tune.upscale && viewport[2] > 0 && viewport[3] > 0 => {
+                    self.upscale(gl, st, tex, look.part, (viewport[2], viewport[3]), tune, window)?
                 }
                 _ => self.draw(gl, self.p.copy, &[tex], window, &[("u_part", &look.part)]),
             }
-            Ok(made)
+            Ok((made, new))
         }
     }
 }
@@ -644,7 +695,7 @@ pub fn check(gl: &glow::Context, header: &str, file: &str, (w, h): (u32, u32), o
             let b = read(st.colour[st.newest].as_ref().unwrap());
             gl.finish();
             let t = Instant::now();
-            g.between(gl, &mut st, 0.5)?;
+            g.between(gl, &mut st, 0.5, &Tune::default())?;
             gl.finish();
             spent += t.elapsed();
             let ours = read(st.between.as_ref().unwrap());
@@ -673,11 +724,33 @@ pub fn check(gl: &glow::Context, header: &str, file: &str, (w, h): (u32, u32), o
         small.size = (w / 2, h / 2);
         gl.finish();
         let t = Instant::now();
-        g.upscale(gl, &mut small, half.tex, [0.0, 0.0, 1.0, 1.0], (w as i32, h as i32), &Target::Canvas(&sharp))?;
+        g.upscale(gl, &mut small, half.tex, [0.0, 0.0, 1.0, 1.0], (w as i32, h as i32), &Tune::default(), &Target::Canvas(&sharp))?;
         gl.finish();
         let took = t.elapsed();
         let (plain, sharp) = (read(&plain), read(&sharp));
         text += &format!("upscaled 2x: ours {:.2} dB, plain {:.2} dB, {:.2} ms\n", score(&sharp, &full), score(&plain, &full), took.as_secs_f64() * 1000.0);
+        // Each level, and what it costs on a 4K screen.
+        for (quality, (name, _)) in crate::settings::QUALITIES.iter().enumerate() {
+            let tune = Tune { quality: quality as u8, ..Tune::default() };
+            let whole = [0.0, 0.0, 1.0, 1.0];
+            let one = Canvas::new(gl, (w as i32, h as i32), false)?;
+            g.upscale(gl, &mut small, half.tex, whole, (w as i32, h as i32), &tune, &Target::Canvas(&one))?;
+            let px = read(&one);
+            one.delete(gl);
+            let big = Canvas::new(gl, (3840, 2160), false)?;
+            let mut start = Instant::now();
+            for i in 0..21 {
+                g.upscale(gl, &mut small, half.tex, whole, (3840, 2160), &tune, &Target::Canvas(&big))?;
+                gl.finish();
+                if i == 0 {
+                    start = Instant::now();
+                }
+            }
+            let took = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+            big.delete(gl);
+            text += &format!("{name}: {:.2} dB, {took:.2} ms at 4K\n", score(&px, &full));
+            save(name, &px, w, h);
+        }
         save("full", &full, w, h);
         save("plain", &plain, w, h);
         save("sharp", &sharp, w, h);
@@ -689,6 +762,30 @@ pub fn check(gl: &glow::Context, header: &str, file: &str, (w, h): (u32, u32), o
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upscaling_and_multipliers_do_what_they_say() {
+        let whole = [0.0, 0.0, 1.0, 1.0];
+        let fit = Tune::default();
+        assert_eq!(upscaled((1280, 720), whole, (1920, 1080), &fit), (1920, 1080));
+        let level = |quality| Tune { quality, ..fit };
+        assert_eq!(upscaled((1280, 720), whole, (3840, 2160), &level(0)), (2304, 1296));
+        assert_eq!(upscaled((1280, 720), whole, (3840, 2160), &level(1)), (3072, 1728));
+        // Never below what's received, nor above what's shown.
+        assert_eq!(upscaled((1920, 1080), whole, (2560, 1440), &level(0)), (1920, 1080));
+        assert_eq!(upscaled((3840, 2160), whole, (960, 540), &level(0)), (960, 540));
+        let by = |scale| Tune { quality: crate::settings::OWN_SIZE, scale, ..fit };
+        assert_eq!(upscaled((1280, 720), whole, (1920, 1080), &by(2.0)), (2560, 1440));
+        assert_eq!(upscaled((1280, 720), whole, (1920, 1080), &by(1.0)), (1280, 720));
+        // Not more than twice what's shown, and zoomed in counts only the part that's shown.
+        assert_eq!(upscaled((3840, 2160), whole, (960, 540), &by(4.0)), (1920, 1080));
+        assert_eq!(upscaled((1280, 720), [0.2, 0.2, 0.5, 0.5], (1920, 1080), &by(3.0)), (1920, 1080));
+        // Three pictures for each real one: that one and two made ones.
+        let mut seen: Vec<f32> = (0..100).map(|i| step(i as f32 / 100.0, 3)).collect();
+        seen.dedup();
+        assert_eq!(seen, [0.0, 1.0 / 3.0, 2.0 / 3.0]);
+        assert_eq!((step(1.0, 3), step(0.4321, 0)), (1.0, 0.4321));
+    }
 
     #[test]
     fn uneven_arrivals_are_evened_out() {

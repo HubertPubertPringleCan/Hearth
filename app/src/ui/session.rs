@@ -17,7 +17,8 @@ pub(super) struct Away {
     focus_stream: Option<u32>,
     pops: HashMap<u32, Arc<std::sync::Mutex<watch::Pop>>>,
     zooms: HashMap<u32, watch::Zoom>,
-    test_person: Option<crate::testbot::TestPerson>,
+    test_people: std::collections::BTreeMap<u32, crate::testbot::TestPerson>,
+    test_channel: u32,
     join_password: String,
     composer: String,
     drafts: HashMap<u32, Vec<drafts::DraftFile>>,
@@ -60,7 +61,8 @@ impl HearthApp {
         swap(&mut self.focus_stream, &mut a.focus_stream);
         swap(&mut self.pops, &mut a.pops);
         swap(&mut self.zooms, &mut a.zooms);
-        swap(&mut self.test_person, &mut a.test_person);
+        swap(&mut self.test_people, &mut a.test_people);
+        swap(&mut self.test_channel, &mut a.test_channel);
         swap(&mut self.join_password, &mut a.join_password);
         swap(&mut self.composer, &mut a.composer);
         swap(&mut self.drafts, &mut a.drafts);
@@ -135,7 +137,7 @@ impl HearthApp {
         self.focus_stream = None;
         self.pops.clear();
         self.zooms.clear();
-        self.test_person = None;
+        self.test_people.clear();
         self.view = MainView::Text;
         let mut a = Box::<Away>::default();
         self.exchange(&mut a);

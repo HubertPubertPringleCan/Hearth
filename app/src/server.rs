@@ -240,6 +240,10 @@ struct Conn {
     muted: bool,
     deafened: bool,
     stream: Option<StreamInfo>,
+    camera: Option<StreamInfo>,
+    /// Whose cameras they want, and which of those wait for a picture to start from.
+    cameras: HashSet<u32>,
+    cameras_wait: HashSet<u32>,
     is_admin: bool,
     is_local: bool,
     web: bool,
@@ -253,6 +257,8 @@ struct Conn {
     downloads: Arc<Downloads>,
     talk: Talk,
     contact: Option<Contact>,
+    /// Someone's music player: it has their `account_key`, but isn't them.
+    helper: bool,
 }
 
 /// The look, picture and emojis of a server, kept next to its settings (`look.json`).
@@ -283,6 +289,7 @@ impl Conn {
             muted: self.muted,
             deafened: self.deafened,
             stream: self.stream.clone(),
+            camera: self.camera.clone(),
             is_host: self.is_admin,
             web: self.web,
             contact: self.contact.clone(),
@@ -297,6 +304,23 @@ struct Gop {
     valid: bool,
 }
 
+impl Gop {
+    fn add(&mut self, key: bool, packet: &[u8]) {
+        if key {
+            self.packets.clear();
+            self.bytes = 0;
+            self.valid = true;
+        }
+        if self.valid {
+            self.bytes += packet.len();
+            self.packets.push(packet.to_vec());
+            if self.bytes > GOP_CACHE_LIMIT {
+                *self = Gop::default();
+            }
+        }
+    }
+}
+
 pub struct State {
     cfg: ServerConfig,
     conns: HashMap<u32, Conn>,
@@ -306,6 +330,7 @@ pub struct State {
     next_msg: u64,
     next_file: u64,
     gops: HashMap<u32, Gop>,
+    camera_gops: HashMap<u32, Gop>,
     log: Option<File>,
     accounts: Accounts,
     book: guests::Book,
@@ -640,6 +665,34 @@ impl State {
         }
     }
 
+    /// Tell a streamer and their other viewers that someone began or stopped watching.
+    fn tell_viewer(&self, stream: u32, user: u32, joined: bool) {
+        let Some(s) = self.conns.get(&stream) else { return };
+        for id in s.viewers.iter().chain([&stream]).filter(|id| **id != user) {
+            self.tell(*id, &S2C::Viewer { stream, user, joined });
+        }
+    }
+
+    /// Their camera goes off. True if it was on.
+    fn camera_off(&mut self, id: u32) -> bool {
+        self.camera_gops.remove(&id);
+        // (Whoever wanted it still does, should it come back on.)
+        for c in self.conns.values_mut().filter(|c| c.cameras.contains(&id)) {
+            c.cameras_wait.insert(id);
+        }
+        self.conns.get_mut(&id).is_some_and(|c| c.camera.take().is_some())
+    }
+
+    /// They leave their call, and what only people in it see.
+    fn out_of_call(&mut self, id: u32) {
+        self.camera_off(id);
+        if let Some(c) = self.conns.get_mut(&id) {
+            c.call = None;
+            c.cameras.clear();
+            c.cameras_wait.clear();
+        }
+    }
+
     fn unwatch_all(&mut self, id: u32) {
         let streamers: Vec<u32> =
             self.conns.values().filter(|c| c.viewers.contains(&id)).map(|c| c.id).collect();
@@ -649,6 +702,7 @@ impl State {
                 c.need_key.remove(&id);
             }
             self.notify_web_viewers(s);
+            self.tell_viewer(s, id, false);
         }
     }
 }
@@ -842,6 +896,7 @@ fn load_state(cfg: ServerConfig, key: String) -> State {
         next_msg,
         next_file,
         gops: HashMap::new(),
+        camera_gops: HashMap::new(),
         log,
         accounts,
         book,
@@ -1132,7 +1187,7 @@ pub fn admit(
     web: bool,
     caller: Option<&Caller>,
 ) -> Result<Admitted, String> {
-    let C2S::Hello { mut profile, password, version, account, device, contact, local_key } = hello else {
+    let C2S::Hello { mut profile, password, version, account, device, contact, local_key, helper } = hello else {
         return Err("Not a Hearth app".into());
     };
     let mut st = state.lock().unwrap();
@@ -1150,7 +1205,20 @@ pub fn admit(
         profile.name = "Guest".into();
     }
     let device: String = device.trim().chars().filter(|c| !c.is_control()).take(40).collect();
-    if let Some(c) = caller {
+    if helper {
+        // Whose key it came with, so it goes when they're taken off the list. Nothing else of theirs.
+        key = String::new();
+        if let Some(c) = caller {
+            let State { accounts, book, .. } = &mut *st;
+            if c.pass.is_some() {
+                return Err("A code is for a person, not for a music player.".into());
+            }
+            match guests::enter(accounts, book, c, "", "", now_secs())? {
+                guests::Entry::In(account) => key = account,
+                guests::Entry::Wait => return Err("The host hasn't let you in yet.".into()),
+            }
+        }
+    } else if let Some(c) = caller {
         let State { accounts, book, .. } = &mut *st;
         let asked_before = accounts.values().any(|r| r.keys.iter().any(|d| d.waiting && d.key == crate::door::hex(&c.device)));
         match guests::enter(accounts, book, c, &key, &device, now_secs())? {
@@ -1176,9 +1244,11 @@ pub fn admit(
             return Err("This account only gets in from its own devices. Join with a code from the host.".into());
         }
     }
-    let public = key.strip_prefix("device:").unwrap_or(&key).chars().take(8).collect::<String>();
+    let public = if helper { "" } else { &key };
+    let public = public.strip_prefix("device:").unwrap_or(public).chars().take(8).collect::<String>();
+    let is_local = is_local && !helper;
     let mut is_admin = is_local;
-    if !key.is_empty() {
+    if !key.is_empty() && !helper {
         let rec = st.accounts.entry(key.clone()).or_default();
         rec.profile = profile.clone();
         if caller.is_none() && !device.is_empty() && !rec.devices.contains(&device) {
@@ -1212,6 +1282,9 @@ pub fn admit(
         muted: false,
         deafened: false,
         stream: None,
+        camera: None,
+        cameras: HashSet::new(),
+        cameras_wait: HashSet::new(),
         is_admin,
         is_local,
         web,
@@ -1222,7 +1295,8 @@ pub fn admit(
         uploads: HashMap::new(),
         downloads: Arc::default(),
         talk: Talk(TALK_BURST, std::time::Instant::now()),
-        contact: contact.and_then(Contact::clean),
+        contact: contact.filter(|_| !helper).and_then(Contact::clean),
+        helper,
     };
     let background = conn.profile.look.picture.clone();
     let member = conn.member();
@@ -1272,6 +1346,7 @@ impl State {
     /// Forget a member and anything half-finished. Returns their outbox if they were still here.
     fn forget(&mut self, id: u32) -> Option<Arc<Outbox>> {
         self.unwatch_all(id);
+        self.camera_off(id);
         let conn = self.conns.remove(&id)?;
         for (_, up) in conn.uploads {
             drop(up.file);
@@ -1285,6 +1360,8 @@ impl State {
         for c in self.conns.values_mut() {
             c.viewers.remove(&id);
             c.need_key.remove(&id);
+            c.cameras.remove(&id);
+            c.cameras_wait.remove(&id);
         }
         self.broadcast(&S2C::MemberLeft { id }, None);
         self.show_guests();
@@ -1380,6 +1457,7 @@ pub fn dispatch(state: &Arc<Mutex<State>>, id: u32, kind: u8, body: &[u8]) {
         }
         KIND_VIDEO => on_video(state, id, body),
         KIND_VIDEO_JPEG => on_jpeg(state, id, body),
+        KIND_CAMERA => on_camera(state, id, body),
         KIND_AUDIO => on_audio(state, id, body),
         KIND_FILE => on_file_data(state, id, body),
         _ => {}
@@ -1495,15 +1573,16 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             if !st.channels.iter().any(|c| c.id == channel && c.kind == ChannelKind::Voice) {
                 return;
             }
+            if st.conns.get(&id).is_some_and(|c| c.call != Some(channel)) {
+                st.out_of_call(id);
+            }
             if let Some(c) = st.conns.get_mut(&id) {
                 c.call = Some(channel);
             }
             st.member_updated(id);
         }
         C2S::LeaveCall => {
-            if let Some(c) = st.conns.get_mut(&id) {
-                c.call = None;
-            }
+            st.out_of_call(id);
             st.member_updated(id);
         }
         C2S::VoiceState { muted, deafened } => {
@@ -1515,7 +1594,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
         }
         C2S::UpdateProfile { mut profile } => {
             profile.clean();
-            if profile.name.is_empty() {
+            if profile.name.is_empty() || st.conns.get(&id).is_some_and(|c| c.helper) {
                 return;
             }
             if let Some(p) = &profile.look.picture {
@@ -1526,7 +1605,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             let ids: Vec<u32> = st
                 .conns
                 .values()
-                .filter(|c| c.id == id || (!key.is_empty() && c.account_key == key))
+                .filter(|c| c.id == id || (!key.is_empty() && c.account_key == key && !c.helper))
                 .map(|c| c.id)
                 .collect();
             for i in &ids {
@@ -1628,6 +1707,36 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             st.gops.remove(&id);
             st.member_updated(id);
         }
+        C2S::StartCamera { info } => {
+            let Some(c) = st.conns.get_mut(&id).filter(|c| c.call.is_some()) else { return };
+            c.camera = Some(info);
+            st.camera_gops.insert(id, Gop::default());
+            st.member_updated(id);
+        }
+        C2S::StopCamera => {
+            if st.camera_off(id) {
+                st.member_updated(id);
+            }
+        }
+        C2S::Cameras { users } => {
+            let Some(me) = st.conns.get(&id) else { return };
+            let users: HashSet<u32> = users.into_iter().filter(|u| *u != id && st.conns.get(u).is_some_and(|c| c.call.is_some() && c.call == me.call)).collect();
+            let (mut wait, out) = (HashSet::new(), me.outbox.clone());
+            for u in &users {
+                if me.cameras.contains(u) {
+                    wait.extend(me.cameras_wait.get(u));
+                    continue;
+                }
+                // Everything since the last whole picture, to begin at once.
+                match st.camera_gops.get(u).filter(|g| g.valid) {
+                    Some(g) => g.packets.iter().for_each(|p| out.push(Lane::Video, p.clone())),
+                    None => _ = wait.insert(*u),
+                }
+            }
+            if let Some(c) = st.conns.get_mut(&id) {
+                (c.cameras, c.cameras_wait) = (users, wait);
+            }
+        }
         C2S::Watch { user } => {
             let Some((my_outbox, web)) = st.conns.get(&id).map(|c| (c.outbox.clone(), c.web)) else { return };
             let gop_valid = st.gops.get(&user).map(|g| g.valid).unwrap_or(false);
@@ -1635,7 +1744,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             if target.stream.is_none() {
                 return;
             }
-            target.viewers.insert(id);
+            let new = id != user && target.viewers.insert(id);
             if web {
                 st.notify_web_viewers(user);
             } else if gop_valid {
@@ -1648,13 +1757,20 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             } else {
                 target.need_key.insert(id);
             }
+            if new {
+                st.tell_viewer(user, id, true);
+            }
         }
         C2S::Unwatch { user } => {
+            let mut was = false;
             if let Some(target) = st.conns.get_mut(&user) {
-                target.viewers.remove(&id);
+                was = target.viewers.remove(&id);
                 target.need_key.remove(&id);
             }
             st.notify_web_viewers(user);
+            if was {
+                st.tell_viewer(user, id, false);
+            }
         }
         C2S::CreateChannel { name, kind } if is_admin => {
             let name = clean_channel_name(&name, kind);
@@ -1687,9 +1803,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             st.channels.retain(|c| c.id != ch);
             let in_it: Vec<u32> = st.conns.values().filter(|c| c.call == Some(ch)).map(|c| c.id).collect();
             for i in in_it {
-                if let Some(c) = st.conns.get_mut(&i) {
-                    c.call = None;
-                }
+                st.out_of_call(i);
                 st.member_updated(i);
             }
             st.save_channels();
@@ -1797,7 +1911,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             if let Some(r) = st.accounts.get_mut(&a).filter(|r| !r.removed) {
                 r.admin = admin;
             }
-            let ids: Vec<u32> = st.conns.values_mut().filter(|c| c.account_key == a && !c.is_local && !c.key.is_empty()).map(|c| {
+            let ids: Vec<u32> = st.conns.values_mut().filter(|c| c.account_key == a && !c.is_local && !c.key.is_empty() && !c.helper).map(|c| {
                 c.is_admin = admin;
                 c.id
             }).collect();
@@ -2028,20 +2142,7 @@ fn on_video(state: &Arc<Mutex<State>>, id: u32, body: &[u8]) {
     }
     let packet = encode_packet(KIND_VIDEO, &[&id.to_be_bytes(), body]);
     let gop = st.gops.entry(id).or_default();
-    if key {
-        gop.packets.clear();
-        gop.bytes = 0;
-        gop.valid = true;
-    }
-    if gop.valid {
-        gop.bytes += packet.len();
-        gop.packets.push(packet.clone());
-        if gop.bytes > GOP_CACHE_LIMIT {
-            gop.packets.clear();
-            gop.bytes = 0;
-            gop.valid = false;
-        }
-    }
+    gop.add(key, &packet);
     let viewers: Vec<(u32, Arc<Outbox>)> = {
         let me = &st.conns[&id];
         me.viewers
@@ -2060,6 +2161,26 @@ fn on_video(state: &Arc<Mutex<State>>, id: u32, body: &[u8]) {
             me.need_key.insert(v);
         } else {
             ob.push(Lane::Video, packet.clone());
+        }
+    }
+}
+
+/// Someone's camera: to those in the same call who want it.
+fn on_camera(state: &Arc<Mutex<State>>, id: u32, body: &[u8]) {
+    let Some(flags) = body.first() else { return };
+    let key = flags & VIDEO_FLAG_KEY != 0;
+    let mut st = state.lock().unwrap();
+    let Some(call) = st.conns.get(&id).filter(|c| c.camera.is_some()).and_then(|c| c.call) else { return };
+    let packet = encode_packet(KIND_CAMERA, &[&id.to_be_bytes(), body]);
+    st.camera_gops.entry(id).or_default().add(key, &packet);
+    for c in st.conns.values_mut().filter(|c| c.call == Some(call) && c.cameras.contains(&id)) {
+        if key {
+            c.cameras_wait.remove(&id);
+        } else if c.outbox.queued(Lane::Video) > VIDEO_BACKLOG_LIMIT {
+            c.cameras_wait.insert(id);
+        }
+        if !c.cameras_wait.contains(&id) {
+            c.outbox.push(Lane::Video, packet.clone());
         }
     }
 }

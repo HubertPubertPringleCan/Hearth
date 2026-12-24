@@ -19,7 +19,7 @@ pub(super) enum SoundLoad {
 }
 
 pub(super) fn sounds_dir() -> PathBuf {
-    crate::settings::config_dir().join("sounds")
+    crate::settings::account_dir().join("sounds")
 }
 
 /// Milliseconds since 1970, for file names.

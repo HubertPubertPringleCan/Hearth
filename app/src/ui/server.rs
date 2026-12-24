@@ -3,7 +3,7 @@
 use super::watch::Press;
 use super::*;
 use crate::client::{human_size, overall_progress, pick_files, FileState, AUTO_PREVIEW_BYTES};
-use egui::{Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, TextEdit};
+use egui::{pos2, Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, TextEdit};
 
 impl HearthApp {
     pub(super) fn server_view(&mut self, ui: &mut Ui, full: bool) {
@@ -227,7 +227,9 @@ impl HearthApp {
                             if r.clicked() {
                                 popup = Some(m.id);
                             }
-                            if m.deafened {
+                            if m.device == crate::music::DEVICE {
+                                // (It hears nothing, which goes without saying.)
+                            } else if m.deafened {
                                 ui.label(RichText::new("🎧").color(C_LIVE)).on_hover_text("Deafened");
                             } else if m.muted {
                                 ui.label(RichText::new("🔇").color(C_LIVE)).on_hover_text("Muted");
@@ -366,18 +368,21 @@ impl HearthApp {
 
     /// Mute, deafen, soundboard and screen sharing, small.
     pub(super) fn call_buttons(&mut self, ui: &mut Ui, client: &Client) {
+        // Six of them have to fit next to each other.
+        ui.spacing_mut().button_padding.x = 6.0;
+        ui.spacing_mut().item_spacing.x = 5.0;
         let mic = egui::Button::new(RichText::new(if self.muted { "🔇" } else { "🎤" }).size(16.0)).selected(self.muted);
         if ui.add(mic).on_hover_text(if self.muted { "Unmute" } else { "Mute" }).clicked() {
-            self.muted = !self.muted;
-            client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
+            self.toggle_mute(client);
         }
         let deaf = egui::Button::new(RichText::new("🎧").size(16.0)).selected(self.deafened);
         if ui.add(deaf).on_hover_text(if self.deafened { "Undeafen" } else { "Deafen (hear nothing)" }).clicked() {
-            self.deafened = !self.deafened;
-            client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
+            self.toggle_deafen(client);
         }
         let ctx = ui.ctx().clone();
         self.soundboard_button(ui, &ctx, false, egui::Vec2::ZERO);
+        self.music_button(ui, client, false);
+        self.camera_buttons(ui, false);
         match self.share.as_ref().map(|s| s.phase()) {
             Some(SharePhase::Live) => {
                 if ui.add(colored_button("⏹ Stop", C_LIVE)).on_hover_text("Stop sharing your screen").clicked() {
@@ -399,7 +404,10 @@ impl HearthApp {
                 }
             }
             None => {
-                if ui.add(accent_button("🖥 Share screen")).clicked() {
+                // Next to the other buttons there's only sometimes room for the words.
+                let room = ui.available_width();
+                let label = if room > 125.0 { "🖥 Share screen" } else if room > 78.0 { "🖥 Share" } else { "🖥" };
+                if ui.add(accent_button(label)).on_hover_text("Share your screen").clicked() {
                     self.show_golive = true;
                 }
             }
@@ -442,6 +450,8 @@ impl HearthApp {
                                 });
                                 let sub = if m.stream.is_some() {
                                     "Sharing their screen".to_string()
+                                } else if m.camera.is_some() {
+                                    "On camera".to_string()
                                 } else if m.call.is_some() {
                                     "In a call".to_string()
                                 } else if !m.profile.status.is_empty() {
@@ -510,10 +520,14 @@ impl HearthApp {
                 if ui.selectable_label(self.view == MainView::Stage, stage_label).clicked() {
                     self.view = MainView::Stage;
                 }
-                if self.test_person.is_some()
-                    && ui.selectable_label(self.show_test_stream, "Test stream").on_hover_text("What the test person shares, and its quality").clicked()
+                // The test person of the call on screen (or else of yours).
+                let shown = if let MainView::Call(c) = self.view { Some(c) } else { self.my_call };
+                let bot = shown.filter(|c| self.test_people.contains_key(c));
+                if bot.is_some()
+                    && ui.selectable_label(self.show_test_stream && bot == Some(self.test_channel), "Test stream").on_hover_text("What the test person shares, and its quality").clicked()
                 {
-                    self.show_test_stream = !self.show_test_stream;
+                    self.show_test_stream = !self.show_test_stream || bot != Some(self.test_channel);
+                    self.test_channel = bot.unwrap_or(0);
                 }
             });
         });
@@ -531,87 +545,101 @@ impl HearthApp {
             (s.members.clone(), s.me)
         };
         let in_call: Vec<Member> = members.values().filter(|m| m.call == Some(ch)).cloned().collect();
-        let tiles = in_call.len() + in_call.iter().filter(|m| m.stream.is_some()).count();
-        let tile = vec2(170.0, 112.0);
-        let cols = ((ui.available_width() - 24.0) / (tile.x + 10.0)).floor().max(1.0) as usize;
-        let rows = tiles.div_ceil(cols).clamp(1, 3);
-        let stage_h = rows as f32 * (tile.y + 10.0) + 64.0;
+        // Everyone, and everyone's screen: its own tile, click it to watch.
+        let tiles: Vec<(&Member, bool)> = in_call.iter().flat_map(|m| [Some((m, false)), m.stream.is_some().then_some((m, true))]).flatten().collect();
+        let mine = self.my_call == Some(ch);
+        let has_camera = |s: &Self, m: &Member| mine && if m.id == me { s.cam.on } else { m.camera.is_some() };
+        let cameras = in_call.iter().any(|m| has_camera(self, m));
+        if self.big_camera.is_some_and(|b| !in_call.iter().any(|m| m.id == b && has_camera(self, m))) {
+            self.big_camera = None;
+        }
+        let small = vec2(170.0, 112.0);
+        let cols = ((ui.available_width() - 24.0) / (small.x + GAP)).floor().max(1.0) as usize;
+        let rows = tiles.len().div_ceil(cols).clamp(1, 3);
+        let room = ui.available_height();
         let mut watch = None;
         let mut popup = None;
-        egui::Panel::top("callstage")
-            .exact_size(stage_h)
+        // With cameras the tiles fill the space, and its lower edge can be dragged.
+        let panel = if cameras {
+            egui::Panel::top("callstage-cameras").resizable(true).default_size(room * 0.6).size_range(220.0..=(room - 120.0).max(221.0))
+        } else {
+            egui::Panel::top("callstage").exact_size(rows as f32 * (small.y + GAP) + 64.0)
+        };
+        panel
             .frame(Frame::new().fill(if theme() == HEARTH { Color32::from_rgb(0x11, 0x12, 0x15) } else { over(c_rail()) }).inner_margin(Margin::same(12)))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().max_height(stage_h - 56.0).auto_shrink([false; 2]).show(ui, |ui| {
+                // (A panel that can be dragged otherwise shrinks around what's in it.)
+                ui.set_min_height(ui.available_height());
+                let space = vec2(ui.available_width(), ui.available_height() - 40.0);
+                egui::ScrollArea::vertical().max_height(space.y).auto_shrink([false; 2]).show(ui, |ui| {
                     if in_call.is_empty() {
                         ui.label(RichText::new("Nobody is in this call yet.").color(c_muted()));
                     }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                        for m in &in_call {
-                            let level = self.talk_level(&client, m.id, me);
-                            let (rect, resp) = ui.allocate_exact_size(tile, Sense::click());
-                            let border = if level > 0.0 { Stroke::new(2.0, C_GREEN) } else { Stroke::NONE };
-                            ui.painter().rect(rect, CornerRadius::same(12), c_card(), border, egui::StrokeKind::Inside);
-                            let av = Rect::from_center_size(rect.center() - vec2(0.0, 12.0), vec2(60.0, 60.0));
-                            self.paint_avatar(ui, av, &m.profile, level);
-                            ui.painter().text(rect.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, m.name(), emoji::people(13.5), c_text());
-                            let icon = if m.deafened { "🎧" } else if m.muted { "🔇" } else { "" };
-                            if !icon.is_empty() {
-                                ui.painter().text(rect.right_bottom() - vec2(14.0, 16.0), Align2::CENTER_CENTER, icon, FontId::proportional(13.0), C_LIVE);
+                    let big = self.big_camera.and_then(|b| tiles.iter().position(|t| t.0.id == b && !t.1));
+                    let (places, height) = if cameras { fill_tiles(space, tiles.len(), big) } else { flow_tiles(space.x, tiles.len(), small) };
+                    let (area, _) = ui.allocate_exact_size(vec2(space.x, height), Sense::hover());
+                    for ((m, screen), r) in tiles.iter().zip(places) {
+                        let r = r.translate(area.min.to_vec2());
+                        let resp = ui.interact(r, ui.scope_id().with(("tile", m.id, screen)), Sense::click());
+                        if *screen {
+                            if self.screen_tile(ui, r, m, me, resp) {
+                                watch = Some(m.id);
                             }
-                            if resp.on_hover_text("Volume and profile").clicked() {
-                                popup = Some(m.id);
-                            }
-                            // The stream is its own tile: click it to watch.
-                            if let Some(info) = &m.stream {
-                                let (rect, resp) = ui.allocate_exact_size(tile, Sense::click());
-                                if self.pops.contains_key(&m.id) {
-                                    // It has its own window: not shown a second time here.
-                                    ui.painter().rect_filled(rect, CornerRadius::same(12), c_card().gamma_multiply(0.6));
-                                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Popped", FontId::proportional(16.0), c_muted());
-                                    if resp.on_hover_text(format!("{}'s screen is in its own window. Click to bring that window to the front.", m.name())).clicked() {
-                                        watch = Some(m.id);
-                                    }
-                                    continue;
-                                }
-                                ui.painter().rect(rect, CornerRadius::same(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, C_LIVE), egui::StrokeKind::Inside);
-                                let mut drew = false;
-                                if self.watching.contains(&m.id) {
-                                    if let Some((frame, ts, _, _)) = self.stream_picture(m.id) {
-                                        let s = ((rect.width() - 8.0) / ts.x).min((rect.height() - 8.0) / ts.y);
-                                        self.video.paint(&ui.painter_at(rect), Rect::from_center_size(rect.center(), ts * s), Default::default(), watch::Place::Call, frame);
-                                        drew = true;
-                                    }
-                                }
-                                if !drew {
-                                    ui.painter().text(rect.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "🖥", FontId::proportional(30.0), c_text());
-                                    ui.painter().text(rect.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, format!("{}'s screen", m.name()), emoji::people(13.0), c_text());
-                                    ui.painter().text(rect.center() + vec2(0.0, 34.0), Align2::CENTER_CENTER, format!("{}p · {} fps", info.height, info.fps), FontId::proportional(11.0), c_muted());
-                                }
-                                let tag = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 18.0));
-                                ui.painter().rect_filled(tag, CornerRadius::same(4), C_LIVE);
-                                ui.painter().text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(10.5), Color32::WHITE);
-                                if resp.on_hover_text(if m.id == me { "Your stream" } else { "Watch this stream" }).clicked() && m.id != me {
-                                    watch = Some(m.id);
-                                }
+                            continue;
+                        }
+                        let level = self.talk_level(&client, m.id, me);
+                        ui.painter().rect_filled(r, CornerRadius::same(12), c_card());
+                        let camera = has_camera(self, m);
+                        let seen = camera && self.paint_camera(ui, r, m.id, me);
+                        let icon = if m.device == crate::music::DEVICE { "" } else if m.deafened { "🎧" } else if m.muted { "🔇" } else { "" };
+                        if seen {
+                            // The name on the picture.
+                            let g = ui.painter().layout_no_wrap(m.name().to_string(), emoji::people(12.5), Color32::WHITE);
+                            let w = g.size().x + if icon.is_empty() { 14.0 } else { 32.0 };
+                            let tag = Rect::from_min_size(r.left_bottom() + vec2(6.0, -28.0), vec2(w, 22.0));
+                            ui.painter().rect_filled(tag, CornerRadius::same(6), Color32::from_black_alpha(170));
+                            ui.painter().galley(tag.min + vec2(7.0, (22.0 - g.size().y) / 2.0), g, Color32::WHITE);
+                            ui.painter().text(tag.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(12.0), C_LIVE);
+                        } else {
+                            let side = (r.height() * 0.54).min(110.0);
+                            self.paint_avatar(ui, Rect::from_center_size(r.center() - vec2(0.0, r.height() * 0.107), vec2(side, side)), &m.profile, level);
+                            ui.painter().text(r.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, m.name(), emoji::people(13.5), c_text());
+                            ui.painter().text(r.right_bottom() - vec2(14.0, 16.0), Align2::CENTER_CENTER, icon, FontId::proportional(13.0), C_LIVE);
+                            if camera {
+                                ui.painter().text(r.left_top() + vec2(16.0, 16.0), Align2::CENTER_CENTER, "📷", FontId::proportional(14.0), c_muted());
                             }
                         }
-                    });
+                        if level > 0.0 {
+                            ui.painter().rect_stroke(r, CornerRadius::same(12), Stroke::new(2.0, C_GREEN), egui::StrokeKind::Inside);
+                        }
+                        let tip = match (seen, self.big_camera == Some(m.id)) {
+                            (false, _) => "Volume and profile",
+                            (_, false) => "Click to make it large, right-click for volume and profile",
+                            (_, true) => "Click to make it smaller, right-click for volume and profile",
+                        };
+                        let resp = resp.on_hover_text(tip);
+                        if resp.secondary_clicked() || (resp.clicked() && !seen) {
+                            popup = Some(m.id);
+                        } else if resp.clicked() {
+                            self.big_camera = if self.big_camera == Some(m.id) { None } else { Some(m.id) };
+                        }
+                    }
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    // Next to each other there isn't always room for all the words.
+                    let words = ui.available_width() > 980.0;
                     if self.my_call == Some(ch) {
                         if ui.add(egui::Button::new(if self.muted { "🔇 Unmute" } else { "🎤 Mute" }).selected(self.muted)).clicked() {
-                            self.muted = !self.muted;
-                            client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
+                            self.toggle_mute(&client);
                         }
                         if ui.add(egui::Button::new(if self.deafened { "🎧 Undeafen" } else { "🎧 Deafen" }).selected(self.deafened)).clicked() {
-                            self.deafened = !self.deafened;
-                            client.send(&C2S::VoiceState { muted: self.muted, deafened: self.deafened });
+                            self.toggle_deafen(&client);
                         }
                         let ctx2 = ui.ctx().clone();
-                        self.soundboard_button(ui, &ctx2, true, egui::Vec2::ZERO);
+                        self.soundboard_button(ui, &ctx2, words, egui::Vec2::ZERO);
+                        self.music_button(ui, &client, words);
+                        self.camera_buttons(ui, true);
                         match self.share.as_ref().map(|s| s.phase()) {
                             Some(SharePhase::Live) => {
                                 if ui.add(colored_button("⏹ Stop sharing", C_LIVE)).clicked() {
@@ -644,27 +672,35 @@ impl HearthApp {
                         if ui.add(colored_button("✆ Leave call", C_LIVE)).clicked() {
                             self.leave_call(&client);
                         }
-                    } else if ui.add(colored_button("Join call", C_GO).min_size(vec2(120.0, 30.0))).clicked() {
-                        self.join_call(&client, ch);
+                    } else {
+                        // In another call: say that this changes it.
+                        let other = self.call_addr().is_some();
+                        let b = colored_button(if other { "Switch to this call" } else { "Join call" }, C_GO).min_size(vec2(120.0, 30.0));
+                        let r = ui.add(b);
+                        let r = if other { r.on_hover_text("Leaves the call you're in now") } else { r };
+                        if r.clicked() {
+                            self.join_call(&client, ch);
+                        }
                     }
-                    let bot_on = self.test_person.as_ref().map_or(false, |t| t.addr == client.addr);
+                    let bot_on = self.test_people.contains_key(&ch);
                     let label = if bot_on { "Remove test person" } else { "+ Add test person" };
                     if !client.is_dm() && ui
                         .button(label)
                         .on_hover_text("A pretend member who joins this call and repeats what you say one second later. It can also share a test stream: real gameplay or a test picture, at any quality.")
                         .clicked()
                     {
-                        self.test_person = if bot_on {
-                            None
-                        } else {
+                        if self.test_people.remove(&ch).is_none() {
                             self.show_test_stream = true;
-                            Some(crate::testbot::TestPerson::start(&client.addr, &self.join_password, self.settings.test_video.clone(), ctx.clone()))
-                        };
+                            self.test_channel = ch;
+                            let t = crate::testbot::TestPerson::start(&client.addr, &self.join_password, Some(ch), self.settings.test_video.clone(), ctx.clone());
+                            self.test_people.insert(ch, t);
+                        }
                     }
-                    if let Some(t) = &self.test_person {
+                    if let Some(t) = self.test_people.get(&ch) {
                         ui.label(RichText::new(t.status.lock().unwrap().clone()).size(11.5).color(c_muted()));
                     }
-                    if let Some(err) = client.audio.lock().unwrap().as_ref().and_then(|a| a.error.lock().unwrap().clone()) {
+                    let mine = self.my_call == Some(ch);
+                    if let Some(err) = client.audio.lock().unwrap().as_ref().filter(|_| mine).and_then(|a| a.error.lock().unwrap().clone()) {
                         ui.label(RichText::new(err).color(C_LIVE).size(12.0));
                     }
                 });
@@ -676,6 +712,48 @@ impl HearthApp {
             self.member_popup = Some(u);
         }
         self.chat(ui, ch);
+    }
+
+    /// Someone's shared screen on the call screen. True when it was clicked to watch.
+    fn screen_tile(&mut self, ui: &Ui, rect: Rect, m: &Member, me: u32, resp: egui::Response) -> bool {
+        let Some(info) = &m.stream else { return false };
+        if self.pops.contains_key(&m.id) {
+            // It has its own window: not shown a second time here.
+            ui.painter().rect_filled(rect, CornerRadius::same(12), c_card().gamma_multiply(0.6));
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Popped", FontId::proportional(16.0), c_muted());
+            return resp.on_hover_text(format!("{}'s screen is in its own window. Click to bring that window to the front.", m.name())).clicked();
+        }
+        ui.painter().rect(rect, CornerRadius::same(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, C_LIVE), egui::StrokeKind::Inside);
+        let picture = if self.watching.contains(&m.id) { self.stream_picture(m.id) } else { None };
+        if let Some((frame, ts, _, _)) = picture {
+            let s = ((rect.width() - 8.0) / ts.x).min((rect.height() - 8.0) / ts.y);
+            self.video.paint(&ui.painter_at(rect), Rect::from_center_size(rect.center(), ts * s), Default::default(), watch::Place::Call, frame);
+        } else {
+            ui.painter().text(rect.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "🖥", FontId::proportional(30.0), c_text());
+            ui.painter().text(rect.center() + vec2(0.0, 16.0), Align2::CENTER_CENTER, format!("{}'s screen", m.name()), emoji::people(13.0), c_text());
+            ui.painter().text(rect.center() + vec2(0.0, 34.0), Align2::CENTER_CENTER, format!("{}p · {} fps", info.height, info.fps), FontId::proportional(11.0), c_muted());
+        }
+        let tag = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 18.0));
+        ui.painter().rect_filled(tag, CornerRadius::same(4), C_LIVE);
+        ui.painter().text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(10.5), Color32::WHITE);
+        resp.on_hover_text(if m.id == me { "Your stream" } else { "Watch this stream" }).clicked() && m.id != me
+    }
+
+    /// The camera's buttons: on or off, and its window.
+    fn camera_buttons(&mut self, ui: &mut Ui, words: bool) {
+        let on = self.cam.on;
+        let label = match (words, on) {
+            (true, false) => "📷 Camera",
+            (true, true) => "📷 Camera off",
+            _ => "📷",
+        };
+        let size = if words { 14.0 } else { 16.0 };
+        if ui.add(egui::Button::new(RichText::new(label).size(size)).selected(on)).on_hover_text(if on { "Turn your camera off" } else { "Show your camera to the call" }).clicked() {
+            self.toggle_camera();
+        }
+        if words && ui.add(egui::Button::new("⚙").selected(self.cam.window)).on_hover_text("Camera, background and effects").clicked() {
+            self.cam.window = !self.cam.window;
+        }
     }
 
     // ------------------------------------------------------------ chat
@@ -1096,12 +1174,11 @@ impl HearthApp {
                                 p.lock().unwrap().press(Press::PutBack);
                             }
                         }
-                        Press::Sharpen => self.toggle_sharpen(),
-                        Press::Smooth => self.toggle_smooth(),
+                        Press::Tune(t) => self.set_tune(t),
                         Press::Volume(v) => {
                             if let Some(m) = members.get(&u) {
                                 self.settings.stream_volumes.insert(Self::member_key(m), v);
-                                self.settings.save();
+                                self.unsaved = Some(Instant::now());
                             }
                         }
                         Press::Zoom => {}
@@ -1120,6 +1197,7 @@ impl HearthApp {
         let mut stats = String::new();
         let mut zoom = self.zooms.get(&m.id).copied().unwrap_or_default();
         let mut size = None;
+        let id = ui.scope_id().with(("tile", m.id));
         if watching {
             let picture = self.stream_picture(m.id).map(|(f, ts, _, _)| (f, ts));
             size = picture.as_ref().map(|p| p.1);
@@ -1128,9 +1206,7 @@ impl HearthApp {
             } else {
                 painter.text(rect.center(), Align2::CENTER_CENTER, "Connecting to the stream…", FontId::proportional(15.0), c_muted());
             }
-            let id = ui.scope_id().with(("tile", m.id));
-            let (sharpen, smooth) = (self.settings.stream_sharpen, self.settings.stream_smooth);
-            watch::surface(ui, rect, id, &self.video.clone(), watch::Place::Stage, picture, &mut zoom, sharpen, smooth);
+            watch::surface(ui, rect, id, &self.video.clone(), watch::Place::Stage, picture, &mut zoom, self.settings.stream);
         } else {
             painter.rect_filled(rect.shrink(1.0), CornerRadius::same(10), if popped { c_card().gamma_multiply(0.6) } else { c_card() });
             let c = rect.center();
@@ -1159,7 +1235,7 @@ impl HearthApp {
         let nr = Rect::from_min_size(tag.right_top() + vec2(6.0, 0.0), galley.size() + vec2(12.0, 6.0));
         painter.rect_filled(nr, CornerRadius::same(4), Color32::from_black_alpha(160));
         painter.galley(nr.min + vec2(6.0, 3.0), galley, Color32::WHITE);
-        let pointed = watching && ui.rect_contains_pointer(rect);
+        let pointed = watching && (ui.rect_contains_pointer(rect) || watch::panel_open(ui.ctx(), id).is_some());
         if !stats.is_empty() {
             // Above the buttons while they show.
             let y = if pointed { -72.0 } else { -34.0 };
@@ -1177,13 +1253,13 @@ impl HearthApp {
             }
             let b = watch::Buttons {
                 zoomed: zoom.is_in(),
-                sharpen: self.settings.stream_sharpen,
-                smooth: self.settings.stream_smooth,
+                tune: self.settings.stream,
+                size,
                 full: self.theater,
-                volume: (m.id != me && info.audio).then(|| *self.settings.stream_volumes.get(&Self::member_key(m)).unwrap_or(&1.0)),
+                sound: if m.id == me { watch::Sound::Mine } else { self.stream_sound(m, &info) },
                 extra: &extra,
             };
-            match watch::buttons(ui, rect, &b) {
+            match watch::buttons(ui, rect, id, &b) {
                 Some(Press::Zoom) => {
                     if let Some(size) = size {
                         zoom.toggle(rect, size, rect.center());
@@ -1237,4 +1313,69 @@ fn stream_row(ui: &mut Ui, name: &str, mine: bool) -> egui::Response {
     p.rect_filled(tag, CornerRadius::same(4), C_LIVE);
     p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(9.5), Color32::WHITE);
     resp.on_hover_text(if mine { "You're sharing your screen" } else { "Click to watch" })
+}
+
+const GAP: f32 = 10.0;
+
+/// Tiles of one size next to each other, and the height they take.
+fn flow_tiles(width: f32, n: usize, size: egui::Vec2) -> (Vec<Rect>, f32) {
+    let cols = ((width + GAP) / (size.x + GAP)).floor().max(1.0) as usize;
+    let at = |i: usize| pos2((i % cols) as f32 * (size.x + GAP), (i / cols) as f32 * (size.y + GAP));
+    ((0..n).map(|i| Rect::from_min_size(at(i), size)).collect(), n.div_ceil(cols) as f32 * (size.y + GAP))
+}
+
+/// Wide tiles as large as fit into `space`; or one large, and the others small below it.
+fn fill_tiles(space: egui::Vec2, n: usize, big: Option<usize>) -> (Vec<Rect>, f32) {
+    const SHAPE: f32 = 16.0 / 9.0;
+    if let Some(b) = big {
+        let small = if n > 1 { vec2(((space.x + GAP) / (n - 1) as f32 - GAP).min(130.0), 0.0) } else { egui::Vec2::ZERO };
+        let small = vec2(small.x, small.x / SHAPE);
+        let h = if n > 1 { space.y - small.y - GAP } else { space.y };
+        let w = space.x.min(h * SHAPE);
+        let left = (space.x - (small.x + GAP) * (n - 1) as f32 + GAP) / 2.0;
+        let at = |i: usize| match i.cmp(&b) {
+            std::cmp::Ordering::Equal => Rect::from_center_size(pos2(space.x / 2.0, h / 2.0), vec2(w, w / SHAPE)),
+            o => Rect::from_min_size(pos2(left + (i - (o == std::cmp::Ordering::Greater) as usize) as f32 * (small.x + GAP), h + GAP), small),
+        };
+        return ((0..n).map(at).collect(), space.y);
+    }
+    let width = |cols: usize| {
+        let rows = n.div_ceil(cols) as f32;
+        ((space.x - GAP * (cols - 1) as f32) / cols as f32).min((space.y - GAP * (rows - 1.0)) / rows * SHAPE)
+    };
+    let cols = (1..=n.max(1)).max_by(|a, b| width(*a).total_cmp(&width(*b))).unwrap_or(1);
+    // Very many people: small ones, and a scroll bar.
+    let size = vec2(width(cols).max(120.0), width(cols).max(120.0) / SHAPE);
+    let rows = n.div_ceil(cols);
+    let height = rows as f32 * (size.y + GAP) - GAP;
+    let top = ((space.y - height) / 2.0).max(0.0);
+    let at = |i: usize| {
+        let in_row = if i / cols == rows - 1 { n - i / cols * cols } else { cols } as f32;
+        let left = (space.x - in_row * (size.x + GAP) + GAP) / 2.0;
+        Rect::from_min_size(pos2(left + (i % cols) as f32 * (size.x + GAP), top + (i / cols) as f32 * (size.y + GAP)), size)
+    };
+    ((0..n).map(at).collect(), height.max(space.y))
+}
+
+#[cfg(test)]
+mod tile_tests {
+    use super::*;
+
+    #[test]
+    fn tiles_fit_and_never_overlap() {
+        for (w, h) in [(900.0, 500.0), (400.0, 300.0), (1600.0, 260.0)] {
+            for n in 1..=7 {
+                for big in [None, Some(0), Some(n - 1)] {
+                    let (t, height) = fill_tiles(vec2(w, h), n, big);
+                    assert_eq!(t.len(), n);
+                    assert!(height <= h + 0.5, "{n} {big:?} {height}");
+                    let all = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h)).expand(0.5);
+                    for (i, a) in t.iter().enumerate() {
+                        assert!(all.contains_rect(*a), "{w}x{h} {n} {big:?} {a:?}");
+                        assert!(t[..i].iter().all(|b| !a.shrink(0.5).intersects(*b)), "{w}x{h} {n} {big:?}");
+                    }
+                }
+            }
+        }
+    }
 }

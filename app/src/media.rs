@@ -42,6 +42,8 @@ pub const RESOLUTIONS: [(u32, &str); 6] =
 /// Picture rates to choose from. A screen can't give more pictures than its refresh rate.
 pub const FRAME_RATES: [u32; 6] = [15, 30, 60, 120, 144, 240];
 pub const BITRATE_MIN: u32 = 1000;
+/// Small camera pictures need less than any screen.
+const ENCODER_MIN: u32 = 300;
 pub const BITRATE_MAX: u32 = 100000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -86,7 +88,7 @@ pub const PRESETS: [(&str, Preset); 7] = [
 
 /// Upload backlog a sender tolerates before skipping to the next key frame: about one second
 /// of video, and never less than 4 MB.
-fn send_backlog_limit(kbps: u32) -> usize {
+pub fn send_backlog_limit(kbps: u32) -> usize {
     SEND_BACKLOG_LIMIT.max(kbps as usize * 125)
 }
 
@@ -250,6 +252,8 @@ pub fn last_log_line(path: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines()
         .rev()
+        // (The line after the real reason, which says nothing by itself.)
+        .filter(|l| !l.contains("doesn't want to preroll"))
         .find(|l| l.contains("ERROR") || l.contains("error") || l.contains("WARNING"))
         .or_else(|| text.lines().rev().find(|l| !l.trim().is_empty()))
         .map(|l| l.trim().chars().take(240).collect())
@@ -507,7 +511,7 @@ fn nvenc_preset(w: u32, h: u32, fps: u32) -> &'static str {
 /// a quarter second of rate buffer so key frames stay sharp without bursts.
 fn nvenc_props(w: u32, h: u32, q: &Quality) -> String {
     let gop = q.fps.max(1) * KEYFRAME_SECONDS;
-    let kbps = q.kbps.clamp(BITRATE_MIN, BITRATE_MAX);
+    let kbps = q.kbps.clamp(ENCODER_MIN, BITRATE_MAX);
     format!(
         "nvh264enc preset={preset} tune=ultra-low-latency rc-mode=cbr bitrate={kbps} vbv-buffer-size={vbv} \
          gop-size={gop} bframes=0 zerolatency=true",
@@ -527,7 +531,7 @@ fn encoder_part(kind: &EncoderKind, w: u32, h: u32, q: &Quality) -> String {
     #[allow(non_snake_case)]
     let THREADS = threads();
     let gop = q.fps.max(1) * KEYFRAME_SECONDS;
-    let kbps = q.kbps.clamp(BITRATE_MIN, BITRATE_MAX);
+    let kbps = q.kbps.clamp(ENCODER_MIN, BITRATE_MAX);
     match kind {
         // One copy to the card; NVENC turns the screen's RGB into its own colour format in
         // hardware, so the processor does nothing but that copy.
@@ -624,14 +628,37 @@ pub fn spawn_test_clip(kind: &EncoderKind, q: &Quality, (w, h): (u32, u32)) -> s
 }
 
 /// A moving test picture, encoded like a real screen share (used by the test person).
-pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality, (w, h): (u32, u32)) -> std::io::Result<Child> {
+pub fn spawn_test_pattern(kind: &EncoderKind, q: &Quality, (w, h): (u32, u32), pattern: &str) -> std::io::Result<Child> {
     let pipe = format!(
-        "videotestsrc is-live=true pattern=smpte ! video/x-raw,width={w},height={h},framerate={fps}/1 ! timeoverlay halignment=center valignment=center \
+        "videotestsrc is-live=true pattern={pattern} ! video/x-raw,width={w},height={h},framerate={fps}/1 ! timeoverlay halignment=center valignment=center \
          ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
         fps = q.fps.max(1),
         enc = encoder_part(kind, w, h, q),
     );
     spawn_pipeline(&pipe, None, false, true)
+}
+
+/// A camera's pictures, as plain rows of red, green and blue. `mode` is what to ask the camera for.
+pub fn spawn_camera(source: &str, fps: u32, (w, h): (u32, u32), log: &std::path::Path) -> std::io::Result<Child> {
+    let pipe = format!(
+        "{source} ! videorate drop-only=true max-rate={fps} ! queue max-size-buffers=1 leaky=downstream ! videoconvertscale n-threads=2 \
+         ! video/x-raw,format=RGB,width={w},height={h},pixel-aspect-ratio=1/1 ! fdsink fd=1 sync=false"
+    );
+    spawn_pipeline_logged(&pipe, None, false, true, Some(log))
+}
+
+/// Encodes what `spawn_camera` gave, once it has been through the effects. Pictures go into the
+/// program's input. `attempt` picks the next best encoder when one didn't work.
+pub fn spawn_camera_encoder(caps: &Capabilities, q: &Quality, (w, h): (u32, u32), attempt: usize) -> Option<std::io::Result<Child>> {
+    let kind = encoder_order(q, caps, false).into_iter().nth(attempt)?;
+    let pipe = format!(
+        "fdsrc fd=0 blocksize={size} ! rawvideoparse format=rgb width={w} height={h} framerate={fps}/1 ! videoconvert n-threads=2 ! video/x-raw,format=NV12 \
+         ! {enc} ! video/x-h264,profile=high ! h264parse config-interval=-1 ! video/x-h264,stream-format=byte-stream,alignment=au ! fdsink fd=1 sync=false",
+        size = w * h * 3,
+        fps = q.fps.max(1),
+        enc = encoder_part(&kind, w, h, q),
+    );
+    Some(spawn_pipeline(&pipe, None, true, true))
 }
 
 /// Still pictures for web viewers: small and cheap (720p at most, 12 per second).
@@ -1455,16 +1482,13 @@ pub fn spawn_mic() -> std::io::Result<Child> {
     )
 }
 
-/// A short soft chime for new messages.
-pub fn play_chime() {
-    std::thread::spawn(|| {
-        if let Ok(mut c) = spawn_sound(
-            "audiotestsrc wave=sine freq=880 volume=0.12 num-buffers=6 samplesperbuffer=960 ! audioconvert ! audioresample ! pulsesink",
-            false,
-            false,
-            "chime",
-        ) {
-            let _ = c.wait();
+/// Play one of Hearth's own sounds outside a call.
+pub fn play_cue(sound: Arc<Vec<i16>>, volume: f32) {
+    std::thread::spawn(move || {
+        let Ok(p) = SoundPlayer::start(sound, volume) else { return };
+        let t = Instant::now();
+        while !p.finished() && t.elapsed() < Duration::from_secs(12) {
+            std::thread::sleep(Duration::from_millis(50));
         }
     });
 }
@@ -1513,6 +1537,45 @@ fn read_sound(path: &std::path::Path, mut each: impl FnMut(&[u8]) -> bool) -> Re
         return Err(sound_error("soundboard-decode").unwrap_or_else(|| "it isn't a sound file Hearth can play".into()));
     }
     Ok(())
+}
+
+/// A sound file being played: read a bit at a time, as 48 kHz mono 16-bit.
+pub struct SoundStream {
+    child: Child,
+    out: std::process::ChildStdout,
+}
+
+impl SoundStream {
+    pub fn open(path: &std::path::Path) -> Result<Self, String> {
+        let loc = path.to_string_lossy();
+        if loc.chars().any(char::is_whitespace) {
+            return Err("the sound's folder has a space in its name".into());
+        }
+        let mut child = spawn_sound(
+            &format!(
+                "filesrc location={loc} ! decodebin ! audioconvert ! audioresample \
+                 ! audio/x-raw,format=S16LE,rate=48000,channels=1,layout=interleaved ! fdsink fd=1 sync=false"
+            ),
+            false,
+            true,
+            "music",
+        )
+        .map_err(|e| e.to_string())?;
+        let out = child.stdout.take().unwrap();
+        Ok(Self { child, out })
+    }
+
+    /// The next piece, or false at the end.
+    pub fn read(&mut self, buf: &mut [u8]) -> bool {
+        self.out.read_exact(buf).is_ok()
+    }
+}
+
+impl Drop for SoundStream {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 /// A soundboard file, decoded; with `max_seconds`, only its beginning.
@@ -2230,6 +2293,15 @@ mod tests {
 
     /// The AMD encoder's stream: delimiter, settings, key slice, then delimiter + slice + filler.
     /// Needs GStreamer: `cargo test -- --ignored`.
+    #[test]
+    fn the_reason_shown_is_the_real_one() {
+        let f = std::env::temp_dir().join(format!("hearth-logline-{}", std::process::id()));
+        std::fs::write(&f, "ERROR: from element x: Failed to connect: Connection refused\nAdditional debug info:\nERROR: pipeline doesn't want to preroll.\nFailed to set pipeline to PAUSED.\n").unwrap();
+        let line = crate::media::last_log_line(&f);
+        let _ = std::fs::remove_file(&f);
+        assert!(line.unwrap().ends_with("Failed to connect: Connection refused"));
+    }
+
     #[test]
     #[ignore]
     fn sounds_unpack_and_crop_exactly() {

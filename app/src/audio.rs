@@ -2,10 +2,11 @@
 //! sent), Opus compression, and a small mixer that plays everyone in the call (and the sound
 //! of streams you watch) through one output, each source at its own volume.
 
+use crate::cues::Playing;
 use crate::media::{sound_error, spawn_mic, spawn_monitor, spawn_speaker};
 use crate::opus;
 use crate::proto::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::process::Child;
@@ -19,6 +20,9 @@ const GATE_HOLD_FRAMES: u32 = 20;
 const JITTER_START_FRAMES: usize = 2;
 /// Most frames kept per source; older ones are dropped to keep the delay low.
 const JITTER_MAX_FRAMES: usize = 8;
+/// The same for the music player: a little more delay doesn't matter there, gaps do.
+const MUSIC_START_FRAMES: usize = 10;
+const MUSIC_MAX_FRAMES: usize = 30;
 /// A speaker counts as talking this long after their last voice packet.
 const SPEAKING_HOLD: Duration = Duration::from_millis(300);
 
@@ -26,6 +30,7 @@ const SPEAKING_HOLD: Duration = Duration::from_millis(300);
 pub struct VoiceSettings {
     /// Noise-gate threshold in dBFS: quieter sound isn't sent.
     pub gate_db: f32,
+    pub noise: crate::settings::Noise,
     /// Overall playback volume, 1.0 = 100 %.
     pub out_volume: f32,
     pub muted: bool,
@@ -57,6 +62,10 @@ fn pcm_from_bytes(b: &[u8]) -> Vec<i16> {
     b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
 }
 
+fn pcm_bytes(pcm: &[i16]) -> Vec<u8> {
+    pcm.iter().flat_map(|s| s.to_le_bytes()).collect()
+}
+
 pub fn rms_db(pcm: &[i16]) -> f32 {
     if pcm.is_empty() {
         return -100.0;
@@ -83,6 +92,10 @@ pub struct AudioEngine {
     pub has_mic: bool,
     /// The soundboard sound playing (48 kHz mono) and how far it is, mixed into what you send.
     board: Arc<Mutex<Option<(Arc<Vec<i16>>, usize)>>>,
+    /// Hearth's own sounds, only heard here (also while deafened).
+    cues: Arc<Mutex<Playing>>,
+    /// Members who are music players.
+    pub music: Arc<Mutex<HashSet<u32>>>,
 }
 
 impl AudioEngine {
@@ -99,6 +112,8 @@ impl AudioEngine {
             error: Arc::new(Mutex::new(None)),
             has_mic: with_mic,
             board: Arc::new(Mutex::new(None)),
+            cues: Arc::default(),
+            music: Arc::default(),
         };
         if with_mic {
             match spawn_mic() {
@@ -117,13 +132,15 @@ impl AudioEngine {
                         let mut encoder = opus::Encoder::new();
                         let mut bytes = vec![0u8; opus::FRAME_SAMPLES * 2];
                         let mut hold = 0u32;
+                        let mut denoiser = crate::denoise::Denoiser::default();
                         let mut last_repaint = Instant::now();
                         while !stop.load(Ordering::Relaxed) && out.read_exact(&mut bytes).is_ok() {
                             let mut pcm = pcm_from_bytes(&bytes);
+                            let s = *settings.lock().unwrap();
+                            let speech = denoiser.clean(&mut pcm, &s.noise);
                             let db = rms_db(&pcm);
                             level.store(db.to_bits(), Ordering::Relaxed);
-                            let s = *settings.lock().unwrap();
-                            hold = if db >= s.gate_db { GATE_HOLD_FRAMES } else { hold.saturating_sub(1) };
+                            hold = if db >= s.gate_db && speech { GATE_HOLD_FRAMES } else { hold.saturating_sub(1) };
                             let voice = hold > 0 && !s.muted && !s.deafened;
                             // A soundboard sound plays over your voice (and while you're muted,
                             // but not deafened); you hear it too.
@@ -166,9 +183,6 @@ impl AudioEngine {
                                 while src.queue.len() > JITTER_MAX_FRAMES {
                                     src.queue.pop_front();
                                 }
-                                for (b, x) in bytes.chunks_exact_mut(2).zip(pcm.iter()) {
-                                    b.copy_from_slice(&x.to_le_bytes());
-                                }
                             }
                             let open = voice || sound.is_some();
                             if tx_flag.swap(open, Ordering::Relaxed) != open || last_repaint.elapsed() > Duration::from_millis(100) {
@@ -180,7 +194,7 @@ impl AudioEngine {
                             }
                             let packet = match encoder.as_mut().and_then(|e| e.encode(&pcm)) {
                                 Some(data) => encode_packet(KIND_AUDIO, &[&[AUDIO_CODEC_OPUS], &data]),
-                                None => encode_packet(KIND_AUDIO, &[&[AUDIO_CODEC_PCM], &bytes]),
+                                None => encode_packet(KIND_AUDIO, &[&[AUDIO_CODEC_PCM], &pcm_bytes(&pcm)]),
                             };
                             outbox.push(Lane::Control, packet);
                         }
@@ -210,6 +224,7 @@ impl AudioEngine {
                 let mixer = engine.mixer.clone();
                 let settings = engine.settings.clone();
                 let volumes = engine.volumes.clone();
+                let (cues, music) = (engine.cues.clone(), engine.music.clone());
                 let err = engine.error.clone();
                 let ctx3 = ctx.clone();
                 std::thread::spawn(move || {
@@ -219,10 +234,11 @@ impl AudioEngine {
                         mix.iter_mut().for_each(|s| *s = 0.0);
                         {
                             let vols = volumes.lock().unwrap().clone();
+                            let music = music.lock().unwrap().clone();
                             let mut m = mixer.lock().unwrap();
                             for (key, src) in m.sources.iter_mut() {
                                 if !src.primed {
-                                    if src.queue.len() >= JITTER_START_FRAMES {
+                                    if src.queue.len() >= if music.contains(&key.0) { MUSIC_START_FRAMES } else { JITTER_START_FRAMES } {
                                         src.primed = true;
                                     } else {
                                         continue;
@@ -241,8 +257,10 @@ impl AudioEngine {
                         }
                         let s = *settings.lock().unwrap();
                         let vol = if s.deafened { 0.0 } else { s.out_volume };
+                        mix.iter_mut().for_each(|m| *m *= vol);
+                        cues.lock().unwrap().mix_into(&mut mix, s.out_volume);
                         for (i, m) in mix.iter().enumerate() {
-                            let v = (m * vol).clamp(-32768.0, 32767.0) as i16;
+                            let v = m.clamp(-32768.0, 32767.0) as i16;
                             out[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
                         }
                         if input.write_all(&out).is_err() {
@@ -267,6 +285,7 @@ impl AudioEngine {
     pub fn on_audio(&self, user: u32, codec: u8, data: &[u8]) {
         let stream = codec & AUDIO_FLAG_STREAM != 0;
         let codec = codec & !AUDIO_FLAG_STREAM;
+        let most = if self.music.lock().unwrap().contains(&user) { MUSIC_MAX_FRAMES } else { JITTER_MAX_FRAMES };
         let mut m = self.mixer.lock().unwrap();
         let src = m.sources.entry((user, stream)).or_insert_with(|| Source {
             decoder: opus::Decoder::new(),
@@ -287,7 +306,7 @@ impl AudioEngine {
                 f.resize(opus::FRAME_SAMPLES, 0);
                 src.queue.push_back(f);
             }
-            while src.queue.len() > JITTER_MAX_FRAMES {
+            while src.queue.len() > most {
                 src.queue.pop_front();
             }
         }
@@ -318,6 +337,11 @@ impl AudioEngine {
         }
         *self.board.lock().unwrap() = Some((pcm.clone(), 0));
         true
+    }
+
+    /// Play one of Hearth's own sounds, only for you.
+    pub fn cue(&self, sound: Arc<Vec<i16>>, volume: f32) {
+        self.cues.lock().unwrap().add(sound, volume);
     }
 
     pub fn stop_sound(&self) {
@@ -403,7 +427,8 @@ pub enum TestKind {
 }
 
 impl AudioTest {
-    pub fn microphone(ctx: egui::Context) -> Result<Self, String> {
+    /// `noise` can change while it runs.
+    pub fn microphone(noise: Arc<Mutex<crate::settings::Noise>>, ctx: egui::Context) -> Result<Self, String> {
         let mut mic = spawn_mic().map_err(|e| format!("Microphone unavailable: {e}"))?;
         let mut spk = spawn_speaker().map_err(|e| format!("Speakers unavailable: {e}"))?;
         let mut out = mic.stdout.take().unwrap();
@@ -420,13 +445,19 @@ impl AudioTest {
             let mut bytes = vec![0u8; opus::FRAME_SAMPLES * 2];
             let mut last = Instant::now();
             let mut why = None;
+            let mut denoiser = crate::denoise::Denoiser::default();
             while !st.load(Ordering::Relaxed) {
                 if out.read_exact(&mut bytes).is_err() {
                     why = Some(format!("The microphone stopped: {}", sound_error("microphone").unwrap_or_else(|| "no sound device answered".into())));
                     break;
                 }
-                lv.store(rms_db(&pcm_from_bytes(&bytes)).to_bits(), Ordering::Relaxed);
-                if input.write_all(&bytes).is_err() {
+                let mut pcm = pcm_from_bytes(&bytes);
+                let n = *noise.lock().unwrap();
+                if !denoiser.clean(&mut pcm, &n) {
+                    pcm.iter_mut().for_each(|s| *s = 0);
+                }
+                lv.store(rms_db(&pcm).to_bits(), Ordering::Relaxed);
+                if input.write_all(&pcm_bytes(&pcm)).is_err() {
                     why = Some(format!("Sound output stopped: {}", sound_error("speakers").unwrap_or_else(|| "no sound device answered".into())));
                     break;
                 }

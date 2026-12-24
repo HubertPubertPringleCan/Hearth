@@ -27,6 +27,11 @@ pub fn path() -> PathBuf {
     dir.unwrap_or_else(|| dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("hearth").join("test-stream")).join("nfs-carbon-redux.mp4")
 }
 
+/// Its sound, cut to fit the pictures.
+pub fn sound_path() -> PathBuf {
+    path().with_file_name("nfs-carbon-redux-sound.wav")
+}
+
 /// The pieces of an HLS playlist that cover `start..start + seconds`: the header's address, then
 /// each piece's.
 pub fn pick_pieces(playlist: &str, start: f64, seconds: f64) -> Option<Vec<String>> {
@@ -142,6 +147,17 @@ impl Clip {
         }
         let round = last.time - first.time + (last.time - before.time);
         Ok(Clip { file, header, pieces, round })
+    }
+
+    /// Where in its video the clip starts and how long one round of it is, in seconds.
+    pub fn span(&self) -> Option<(f64, f64)> {
+        let mut at = (0, self.header.len());
+        for kind in [b"moov", b"trak", b"mdia", b"mdhd"] {
+            at = find_box(&self.header, at, kind)?;
+        }
+        let units = at.0 + if self.header.get(at.0) == Some(&1) { 20 } else { 12 };
+        let per_second = u32::from_be_bytes(self.header.get(units..units + 4)?.try_into().ok()?) as f64;
+        (per_second > 0.0).then(|| (self.pieces[0].time as f64 / per_second, self.round as f64 / per_second))
     }
 
     /// Write the clip to `out` over and over, each round's times following the last one's, until
