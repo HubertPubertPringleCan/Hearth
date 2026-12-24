@@ -371,6 +371,8 @@ pub struct GuestDevice {
 pub struct OpenCode {
     pub id: String,
     pub label: String,
+    /// When it was made (0: a server before 1.0.8 doesn't say).
+    pub made: u64,
     pub until: u64,
     pub admin: bool,
     /// For one more device of this account.

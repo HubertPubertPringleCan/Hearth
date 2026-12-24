@@ -403,23 +403,31 @@ fn a_music_player_is_nobody_and_viewers_are_announced() {
     ann.say(&C2S::UpdateProfile { profile: Profile { name: "Annie".into(), ..Default::default() } });
     bot.say(&C2S::UpdateProfile { profile: Profile { name: "Evil".into(), ..Default::default() } });
     bot.say(&C2S::CreateChannel { name: "mine".into(), kind: ChannelKind::Text });
+    // Each waits for the server to handle its own: only then has everything arrived at Ben.
+    ann.settle();
+    bot.settle();
     let seen = ben.settle();
     assert!(!seen.iter().any(|m| matches!(m, S2C::MemberUpdated { member } if member.id == me || member.profile.name == "Evil")));
     assert!(!seen.iter().any(|m| matches!(m, S2C::Channels { .. })));
 
     // Whoever streams hears of viewers coming and going, once each, and so do the other viewers.
     ann.say(&C2S::StartStream { info: StreamInfo { width: 64, height: 64, fps: 30, kbps: 500, encoder: "x".into(), audio: false } });
+    ann.settle();
     ben.settle();
     let views = |v: Vec<S2C>| v.into_iter().filter_map(|m| if let S2C::Viewer { stream, user, joined } = m { Some((stream, user, joined)) } else { None }).collect::<Vec<_>>();
     ben.say(&C2S::Watch { user: ann.id });
     ben.say(&C2S::Watch { user: ann.id });
+    ben.settle();
     assert_eq!(views(ann.settle()), [(ann.id, ben.id, true)]);
     bot.say(&C2S::Watch { user: ann.id });
+    bot.settle();
     assert_eq!(views(ben.settle()), [(ann.id, me, true)]);
     drop(bot);
-    assert_eq!(views(ben.settle()), [(ann.id, me, false)]);
+    assert_eq!(ben.until(|m| if let S2C::Viewer { stream, user, joined } = m { Some((stream, user, joined)) } else { None }), Some((ann.id, me, false)));
+    assert_eq!(views(ben.settle()), []);
     ben.say(&C2S::Unwatch { user: ann.id });
     ben.say(&C2S::Unwatch { user: ann.id });
+    ben.settle();
     assert_eq!(views(ann.settle()).last(), Some(&(ann.id, ben.id, false)));
 
     // Taking Ann off the list would take her player along: it's tied to her key.

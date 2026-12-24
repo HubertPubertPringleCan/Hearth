@@ -563,14 +563,14 @@ impl HearthApp {
                 }
                 // Where people can come in from anywhere, the code below is the usual way to invite.
                 let internet = cfg.access == crate::server::Access::Internet;
-                let invite = if internet { egui::Button::new("🔗 Invite") } else { accent_button("🔗 Invite") };
+                let invite = if internet { egui::Button::new("🔗 Tailscale invite") } else { accent_button("🔗 Invite") };
                 let tip = if internet { "Invite over the Hearth network (Tailscale)" } else { "Make a server code a friend pastes into Join a server" };
                 if status.is_some() && ui.add(invite).on_hover_text(tip).clicked() {
                     self.open_invite(ctx, i);
                 }
                 // Codes of the server's own guest list (no Tailscale needed).
                 if status.is_some() {
-                    let b = if internet { accent_button("🎟 Make a code") } else { egui::Button::new("🎟 Make a code") };
+                    let b = if internet { accent_button("🎟 Invite") } else { egui::Button::new("🎟 Make a code") };
                     if ui.add(b).on_hover_text("Invite someone, and see who can get in").clicked() {
                         let addr = format!("127.0.0.1:{}", cfg.port);
                         self.settings.remember_server(&cfg.name, &addr, "");

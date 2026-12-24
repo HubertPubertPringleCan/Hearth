@@ -228,7 +228,7 @@ pub fn make_avatar(path: &std::path::Path) -> Result<String, String> {
 fn desktop_notify(title: String, body: String) {
     std::thread::spawn(move || {
         use ashpd::desktop::notification::{Notification, NotificationProxy};
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+        let Ok(rt) = crate::client::desk() else { return };
         rt.block_on(async {
             if let Ok(p) = NotificationProxy::new().await {
                 let _ = p.add_notification("hearth-message", Notification::new(&title).body(body.as_str())).await;
@@ -331,6 +331,8 @@ pub struct HearthApp {
     image_viewer: Option<u64>,
     share: Option<ShareHandle>,
     show_golive: bool,
+    /// The invite code last shown for each server, to show again until it's used.
+    invite_codes: HashMap<String, (String, u64)>,
     draft: Quality,
     my_call: Option<u32>,
     joined_at: Instant,
@@ -365,6 +367,7 @@ pub struct HearthApp {
     test_customize: bool,
     /// Test hook: open the guest list once connected.
     test_guests: bool,
+    test_invite: bool,
     /// The guest list window of the server on screen.
     guests_win: Option<guests::GuestsWin>,
     /// Test hook: play soundboard sound I on frame F.
@@ -572,6 +575,7 @@ impl HearthApp {
             image_viewer: None,
             share: None,
             show_golive: false,
+            invite_codes: HashMap::new(),
             show_test_stream: std::env::var_os("HEARTH_TEST_STREAM_WINDOW").is_some(),
             clip_grab: None,
             test_stream_error: None,
@@ -595,6 +599,7 @@ impl HearthApp {
             grab_error: None,
             test_customize: false,
             test_guests: false,
+            test_invite: false,
             guests_win: None,
             test_play: None,
             pending_sound: None,
@@ -711,6 +716,10 @@ impl HearthApp {
             }
             Ok("customize") => app.test_customize = true,
             Ok("guests") => app.test_guests = true,
+            Ok("invite-code") => {
+                app.test_guests = true;
+                app.test_invite = true;
+            }
             Ok("profile") => app.open_profile(),
             Ok("messages") => app.page = Some(profile::Page::Messages),
             Ok("appearance") => {
@@ -1392,7 +1401,7 @@ impl HearthApp {
     /// of the window instead of (on KDE) possibly behind it.
     pub(super) fn parent_window(&self) -> Option<ashpd::WindowIdentifier> {
         let (w, d) = self.window_handles?;
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        let rt = crate::client::desk().ok()?;
         rt.block_on(async {
             tokio::time::timeout(Duration::from_secs(2), ashpd::WindowIdentifier::from_raw_handle(&w, Some(&d))).await.ok().flatten()
         })
@@ -1517,7 +1526,7 @@ impl HearthApp {
             self.open_customize();
         }
         if std::mem::take(&mut self.test_guests) {
-            self.open_guests(false);
+            self.open_guests(self.test_invite);
         }
         let due = |l: &str| l.split_once(':').and_then(|(f, t)| Some((f.parse::<u32>().ok()?, t.to_string())));
         if let Some((f, name)) = std::env::var("HEARTH_TEST_DM").ok().and_then(|l| due(&l)) {

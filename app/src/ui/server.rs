@@ -174,7 +174,7 @@ impl HearthApp {
                             self.open_guests(false);
                         }
                     }
-                    let tip = if is_admin && guest_list { "Make a code for a friend" } else { "Copy the address to invite people" };
+                    let tip = if is_admin && guest_list { "Get a code to send to a friend" } else { "Copy the address to invite people" };
                     if ui.small_button("Invite").on_hover_text(tip).clicked() {
                         self.invite_here(&ctx, &addr, is_admin && guest_list);
                     }

@@ -564,7 +564,7 @@ impl State {
                 .passes
                 .iter()
                 .filter(|p| p.until > now)
-                .map(|p| OpenCode { id: p.key.clone(), label: p.label.clone(), until: p.until, admin: p.admin, account: p.account.as_deref().map(guests::short) })
+                .map(|p| OpenCode { id: p.key.clone(), label: p.label.clone(), made: p.made, until: p.until, admin: p.admin, account: p.account.as_deref().map(guests::short) })
                 .collect();
             g.approve = self.book.approve;
             g.address = self.book.address.clone();

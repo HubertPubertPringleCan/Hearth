@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::client::Shared;
+use crate::door;
+use crate::guests::{FOREVER, NO_LIMIT};
 use crate::proto::{Guest, GuestDevice, Guests};
 use egui::{Align, Layout, TextEdit};
 use std::sync::{Mutex, Weak};
@@ -29,6 +31,24 @@ fn answers(ask: &Ask, until: u64, label: &str) -> bool {
     }
 }
 
+/// How long a code works, in plain words.
+fn good_for(until: u64) -> String {
+    if until >= FOREVER { "Works until it's used or you cancel it.".into() } else { format!("Good until: {}.", local_time(until)) }
+}
+
+/// Whether this code (shown before) can still be used, and tells of all the places the server is
+/// at now.
+fn still_good(code: &str, g: &Guests, now: u64) -> bool {
+    let Some(inv) = crate::mesh::decode_invite(code) else { return false };
+    unused(code, g, now) && std::iter::once(&inv.a).chain(&inv.o).eq(&g.addrs)
+}
+
+/// Whether this code is among those not used yet.
+fn unused(code: &str, g: &Guests, now: u64) -> bool {
+    let id = crate::mesh::decode_invite(code).and_then(|i| i.t).and_then(|t| door::unhex(&t)).map(|p| door::hex(&door::pass_public(&p)));
+    g.codes.iter().any(|c| Some(&c.id) == id.as_ref() && c.until > now)
+}
+
 /// The router's state, as the server reports it, in plain words.
 fn router_words(router: &str, port: u16) -> String {
     let by_hand = format!("Open port {port} on your router by hand (forward it to the host's computer)");
@@ -51,8 +71,10 @@ pub(super) struct GuestsWin {
     addr: String,
     /// The connection the list was asked from (a new one has to ask again).
     asked: Weak<Mutex<Shared>>,
-    /// Just opened to make a code: show that part.
+    /// Just opened to invite someone: show that part, with a code.
     to_invite: bool,
+    /// The code on show was seen among the unused ones: once it isn't, it's been used.
+    listed: bool,
     name: String,
     hours: u32,
     admin: bool,
@@ -203,9 +225,9 @@ impl HearthApp {
     /// Open the guest list of the server on screen (`invite`: at the part for new people).
     pub(super) fn open_guests(&mut self, invite: bool) {
         let Some(c) = &self.client else { return };
-        let mut w = self.guests_win.take().filter(|w| w.addr == c.addr).unwrap_or_else(|| GuestsWin { addr: c.addr.clone(), hours: 24, ..Default::default() });
+        let mut w = self.guests_win.take().filter(|w| w.addr == c.addr).unwrap_or_else(|| GuestsWin { addr: c.addr.clone(), hours: NO_LIMIT, ..Default::default() });
         // Nothing from the last time it was open.
-        (w.asked, w.ask, w.answer, w.sure, w.address) = (Weak::new(), None, None, None, None);
+        (w.asked, w.ask, w.answer, w.sure, w.address, w.listed) = (Weak::new(), None, None, None, None, false);
         w.to_invite = invite;
         self.guests_win = Some(w);
     }
@@ -254,9 +276,14 @@ impl HearthApp {
             self.toast("This server runs an older Hearth without a guest list. Update it on the host computer.");
             return;
         }
+        let plain = !w.admin;
         if let Some(code) = w.receive(reply) {
             ctx.copy_text(code);
             self.toast("Address code copied");
+        }
+        // Shown again the next time, instead of making one more.
+        if let Some(("", Ok((code, until)))) = w.invite_answer().filter(|_| plain && w.hours == NO_LIMIT) {
+            self.invite_codes.insert(client.addr.clone(), (code.clone(), *until));
         }
         if w.ask.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -302,6 +329,7 @@ impl HearthApp {
                 Do::Code(ask) if w.ask.is_none() => {
                     client.shared.lock().unwrap().new_code = None;
                     w.answer = None;
+                    w.listed = false;
                     client.send(&match &ask {
                         Ask::Invite { label } => C2S::MakeCode { admin: w.admin, hours: w.hours, label: label.clone() },
                         Ask::Device { account, .. } => C2S::MakeDeviceCode { account: account.clone() },
@@ -341,9 +369,21 @@ impl HearthApp {
         }
 
         ui.add_space(10.0);
-        if std::mem::take(&mut w.to_invite) && waiting.is_empty() {
-            ui.scroll_to_cursor(Some(Align::TOP));
+        let now = now_secs();
+        if std::mem::take(&mut w.to_invite) {
+            if waiting.is_empty() {
+                ui.scroll_to_cursor(Some(Align::TOP));
+            }
+            let ask = Ask::Invite { label: String::new() };
+            match self.invite_codes.get(&w.addr).filter(|(code, _)| still_good(code, g, now)) {
+                Some(last) => w.answer = Some((ask, Ok(last.clone()))),
+                None => todo.push(Do::Code(ask)),
+            }
         }
+        // Used (or cancelled somewhere else) while it's on show.
+        let shown = w.invite_answer().and_then(|(_, r)| r.as_ref().ok()).map(|(code, _)| unused(code, g, now));
+        let spent = w.listed && shown == Some(false);
+        w.listed |= shown == Some(true);
         section_label(ui, "INVITE SOMEONE");
         panel(ui, None, |ui| {
             if !g.internet {
@@ -356,36 +396,48 @@ impl HearthApp {
                     .color(c_accent()),
                 );
             }
-            ui.horizontal(|ui| {
-                ui.label("Who is it for?");
-                ui.add(TextEdit::singleline(&mut w.name).hint_text("their name").char_limit(40).desired_width(f32::INFINITY));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Good for");
-                for (hours, text) in [(1, "1 hour"), (24, "1 day"), (24 * 7, "1 week")] {
-                    ui.selectable_value(&mut w.hours, hours, text);
-                }
-            });
-            ui.checkbox(&mut w.admin, "Can manage the server");
-            if w.admin {
-                ui.label(RichText::new("They can invite and remove people and change the server. Only for someone you trust fully.").size(11.5).color(C_LIVE));
-            }
-            if ui.add_enabled(w.ask.is_none(), accent_button("Make a code")).clicked() {
-                todo.push(Do::Code(Ask::Invite { label: w.name.trim().to_string() }));
-            }
             match w.invite_answer() {
+                Some(_) if spent => {
+                    ui.label("That code was used or cancelled. The next person needs a new one.");
+                }
                 Some((label, Ok((code, until)))) => {
-                    let whom = if label.is_empty() { "New code".to_string() } else { format!("Code for {label}") };
-                    ui.add(egui::Label::new(emoji::person_text(whom, 13.0).strong()).truncate());
-                    let good = format!("Good until: {}.", local_time(*until));
-                    code_box(ui, code, copied, &["Works once, for one person: send it privately.", &good]);
-                    note(ui, "They paste it into Server Code under Join a server in Hearth and press Join.");
+                    let whom = if label.is_empty() { "Send this code to your friend".to_string() } else { format!("Send this code to {label}") };
+                    ui.add(egui::Label::new(emoji::person_text(whom, 14.0).strong()).truncate());
+                    code_box(ui, code, copied, &["They press + in Hearth, paste it into Server Code, and press Join."]);
+                    note(ui, format!("For one person. {}", good_for(*until)));
                 }
                 Some((_, Err(e))) => {
                     ui.label(RichText::new(e).color(C_LIVE));
                 }
+                None if w.ask.is_some() => {
+                    ui.spinner();
+                }
                 None => {}
             }
+            note(ui, "Whoever joins stays a member for good, until you remove them.");
+            ui.add_space(4.0);
+            let more = matches!(w.invite_answer(), Some((_, Ok(_))));
+            let text = if more { "Make another code" } else { "Make a code" };
+            let button = if more && !spent { egui::Button::new(text) } else { accent_button(text) };
+            if ui.add_enabled(w.ask.is_none(), button).clicked() {
+                todo.push(Do::Code(Ask::Invite { label: w.name.trim().to_string() }));
+            }
+            egui::CollapsingHeader::new("Options for the next code").id_salt("code-options").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Note to yourself");
+                    ui.add(TextEdit::singleline(&mut w.name).hint_text("who it's for (optional)").char_limit(40).desired_width(f32::INFINITY));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Stops working");
+                    for (hours, text) in [(NO_LIMIT, "Once used"), (1, "After 1 hour"), (24, "1 day"), (24 * 7, "1 week")] {
+                        ui.selectable_value(&mut w.hours, hours, text);
+                    }
+                });
+                ui.checkbox(&mut w.admin, "Can manage the server");
+                if w.admin {
+                    ui.label(RichText::new("They can invite and remove people and change the server. Only for someone you trust fully.").size(11.5).color(C_LIVE));
+                }
+            });
         });
 
         ui.add_space(10.0);
@@ -394,7 +446,6 @@ impl HearthApp {
             ui.push_id(&p.account, |ui| panel(ui, None, |ui| self.guest_person(ui, w, p, todo, copied)));
         }
 
-        let now = now_secs();
         let codes: Vec<_> = g.codes.iter().filter(|c| c.until > now).collect();
         if !codes.is_empty() {
             ui.add_space(10.0);
@@ -412,14 +463,15 @@ impl HearthApp {
                                 let device_of = c.account.as_ref().and_then(|a| g.people.iter().find(|p| p.account == *a));
                                 let label = match device_of {
                                     Some(p) => format!("New device for {}", name_of(p)),
-                                    None if c.label.is_empty() => "Someone".into(),
+                                    None if c.label.is_empty() => "Invite".into(),
                                     None => c.label.clone(),
                                 };
                                 ui.add(egui::Label::new(emoji::person_text(label, 13.0)).truncate());
                             });
                         });
                     });
-                    note(ui, format!("Good until: {}{}", local_time(c.until), if c.admin { " · can manage the server" } else { "" }));
+                    let made = if c.made > 0 { format!("Made: {} · ", local_time(c.made)) } else { String::new() };
+                    note(ui, format!("{made}{}{}", good_for(c.until), if c.admin { " Can manage the server." } else { "" }));
                 }
             });
         }
@@ -573,6 +625,22 @@ mod tests {
         w.receive(Some(Ok(("y".into(), 5, "Ann's new device".into()))));
         assert_eq!(w.answer_for(&ann), Some(&Ok(("y".into(), 5))));
         assert!(w.answer_for(&Ask::Address).is_none());
+    }
+
+    #[test]
+    fn a_code_is_shown_again_while_it_works() {
+        let pass = [7u8; 16];
+        let inv = crate::mesh::Invite { a: "10.0.0.1:7".into(), o: vec!["10.0.0.2:7".into()], s: Some("k".into()), t: Some(door::hex(&pass)), ..Default::default() };
+        let code = crate::mesh::encode_invite(&inv);
+        let open = crate::proto::OpenCode { id: door::hex(&door::pass_public(&pass)), until: FOREVER, ..Default::default() };
+        let mut g = Guests { codes: vec![open], addrs: vec!["10.0.0.1:7".into(), "10.0.0.2:7".into()], ..Default::default() };
+        assert!(still_good(&code, &g, 5));
+        // The server can be reached somewhere else too now: a new code should say so.
+        g.addrs.push("home.example.org:7".into());
+        assert!(!still_good(&code, &g, 5) && unused(&code, &g, 5));
+        g.codes.clear();
+        assert!(!unused(&code, &g, 5), "used");
+        assert!(good_for(FOREVER).contains("until it's used") && good_for(86400).contains("Good until"));
     }
 
     #[test]

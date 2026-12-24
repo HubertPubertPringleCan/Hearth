@@ -9,7 +9,11 @@ use crate::proto::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Longest a code can be good for.
+/// For a code that's good until it's used or cancelled: what's asked for, and when it "ends"
+/// (the year 9999). A server before 1.0.8 takes it for its longest time, a week.
+pub const NO_LIMIT: u32 = u32::MAX;
+pub const FOREVER: u64 = 253_402_300_799;
+/// Longest a code with a time limit can be good for.
 const MAX_HOURS: u32 = 24 * 7;
 const MAX_PASSES: usize = 100;
 const MAX_DEVICES: usize = 20;
@@ -151,7 +155,7 @@ impl Book {
             return Err("There are too many unused codes. Cancel some first.".into());
         }
         let pass = door::new_pass().map_err(|e| e.to_string())?;
-        let until = now + hours.clamp(1, MAX_HOURS) as u64 * 3600;
+        let until = if hours == NO_LIMIT { FOREVER } else { now + hours.clamp(1, MAX_HOURS) as u64 * 3600 };
         let label = label.trim().chars().filter(|c| !c.is_control()).take(40).collect();
         self.passes.push(PassRecord { key: door::hex(&door::pass_public(&pass)), made: now, until, admin, account, label });
         Ok((pass, until))
@@ -198,6 +202,21 @@ mod tests {
         assert!(known(&a, &b, &caller(1, None), NOW));
         // The key counts, not the number that's given with it.
         assert_eq!(enter(&mut a, &mut b, &caller(1, None), "host", "pc", NOW), Ok(Entry::In("sam".into())));
+    }
+
+    #[test]
+    fn a_code_without_a_limit_waits_for_its_person() {
+        let (mut a, mut b) = (Accounts::new(), Book::default());
+        let (p, until) = b.make_pass(false, None, NO_LIMIT, "", NOW).unwrap();
+        assert_eq!(until, FOREVER);
+        let later = NOW + 5 * 365 * 86400;
+        b.make_pass(false, None, 1, "", later).unwrap();
+        assert!(known(&a, &b, &caller(1, Some(p)), later), "making others doesn't drop it");
+        assert_eq!(enter(&mut a, &mut b, &caller(1, Some(p)), "sam", "", later), Ok(Entry::In("sam".into())));
+        assert!(!known(&a, &b, &caller(2, Some(p)), later), "still for one person");
+        assert!(known(&a, &b, &caller(1, None), later + 5 * 365 * 86400), "and they stay on the list");
+        // A long time isn't none.
+        assert_eq!(b.make_pass(false, None, 9000, "", NOW).unwrap().1, NOW + 7 * 86400);
     }
 
     #[test]

@@ -33,6 +33,8 @@ pub const JPEG_QUALITY: u32 = 70;
 const EARLY_EXIT: Duration = Duration::from_secs(3);
 /// How long the desktop's screen picker may stay open.
 const PICKER_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the desktop may take to start on a share, before it shows its picker.
+const DESKTOP_TIMEOUT: Duration = Duration::from_secs(15);
 /// A remembered screen comes back without any window, in well under a second. If the desktop
 /// hasn't answered by then the token is stale (they only work once), so show the picker.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -888,8 +890,15 @@ async fn pick_screen_once(
 ) -> Result<Picked, String> {
     use ashpd::desktop::screencast::*;
     use ashpd::desktop::PersistMode;
-    let proxy = Screencast::new().await.map_err(|e| format!("Screen sharing isn't available on this desktop: {e}"))?;
-    let session = proxy.create_session(Default::default()).await.map_err(|e| format!("Couldn't start screen sharing: {e}"))?;
+    let begun = async {
+        let proxy = Screencast::new().await.map_err(|e| format!("Screen sharing isn't available on this desktop: {e}"))?;
+        let session = proxy.create_session(Default::default()).await.map_err(|e| format!("Couldn't start screen sharing: {e}"))?;
+        Ok::<_, String>((proxy, session))
+    };
+    // Nothing for anyone to do here yet, so no answer means something's wrong: say so.
+    let (proxy, session) = tokio::time::timeout(DESKTOP_TIMEOUT, begun)
+        .await
+        .map_err(|_| "The desktop didn't answer, so the screen picker couldn't open. Try again, or restart Hearth.".to_string())??;
     let mut opts = SelectSourcesOptions::default()
         .set_cursor_mode(CursorMode::EMBEDDED)
         .set_sources(SourceType::MONITOR | SourceType::WINDOW)
@@ -960,7 +969,7 @@ fn share_thread(
     if caps.encoders.is_empty() {
         return Err("No working video encoder was found on this computer.".into());
     }
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let rt = crate::client::desk()?;
 
     // Ask the desktop which screen or window to share (it shows its own picker). A remembered
     // choice that no longer works is dropped and the picker is shown instead.
@@ -1801,7 +1810,7 @@ pub fn spawn_speaker() -> std::io::Result<Child> {
 /// The settings page's screen-sharing check: open the picker, then capture a few pictures of
 /// the chosen screen, inside the sandbox and, if that fails, through the host system.
 pub fn test_screen_capture(parent: Option<ashpd::WindowIdentifier>) -> Result<String, String> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let rt = crate::client::desk()?;
     let picked = rt.block_on(pick_screen(None, false, parent.as_ref()))?;
     let target = pw_target(picked.node, picked.serial);
     let log = crate::settings::config_dir().join("screen-test.log");
@@ -1847,7 +1856,7 @@ pub fn test_screen_capture(parent: Option<ashpd::WindowIdentifier>) -> Result<St
 pub fn portal_check() {
     use ashpd::desktop::screencast::*;
     use ashpd::desktop::PersistMode;
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = crate::client::desk().unwrap();
     rt.block_on(async {
         let proxy = match Screencast::new().await {
             Ok(p) => p,
@@ -1943,7 +1952,7 @@ pub fn stream_bench() {
         println!("no working encoder");
         return;
     }
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = crate::client::desk().unwrap();
     println!("pick the screen to test in the desktop's picker…");
     let picked = match rt.block_on(pick_screen(None, false, None)) {
         Ok(p) => p,
@@ -2026,7 +2035,7 @@ pub fn stream_bench() {
 /// a real picture through OpenGL and the NVIDIA encoder.
 pub fn capture_check() {
     let _ = wait_capabilities();
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = crate::client::desk().unwrap();
     println!("pick the screen with the moving picture…");
     let picked = match rt.block_on(pick_screen(None, false, None)) {
         Ok(p) => p,
@@ -2124,7 +2133,7 @@ pub fn capture_lab(file: &str, secs: u64) {
     let Ok(text) = std::fs::read_to_string(file) else { return println!("can't read {file}") };
     let token_path = crate::settings::config_dir().join("lab-screen-token");
     let token = std::fs::read_to_string(&token_path).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let rt = crate::client::desk().unwrap();
     if token.is_none() {
         println!("pick the screen to test (remembered for later runs)…");
     }
@@ -2372,5 +2381,32 @@ mod tests {
         assert!(pictures[1..].iter().all(|(key, _)| !key));
         assert!(pictures.iter().all(|(_, d)| !d.windows(4).any(|w| w == [0, 0, 1, 12])), "no filler sent");
         assert!(pictures[1].1.starts_with(&[0, 0, 1, 9]), "delimiter travels with its picture");
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use std::time::Duration;
+
+    /// Needs a desktop. Each share runs in a thread of its own, as here; all after the first got
+    /// no answer when each also had its own runtime.
+    #[test]
+    #[ignore]
+    fn the_desktop_answers_every_share() {
+        for n in 1..=4 {
+            let r = std::thread::spawn(|| {
+                crate::client::desk().unwrap().block_on(async {
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        let p = ashpd::desktop::screencast::Screencast::new().await.map_err(|e| e.to_string())?;
+                        let s = p.create_session(Default::default()).await.map_err(|e| e.to_string())?;
+                        s.close().await.map_err(|e| e.to_string())
+                    })
+                    .await
+                })
+            })
+            .join()
+            .unwrap();
+            assert_eq!(r, Ok(Ok(())), "share {n}");
+        }
     }
 }

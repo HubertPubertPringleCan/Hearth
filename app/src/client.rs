@@ -760,6 +760,16 @@ fn decode_later(shared: &Arc<Mutex<Shared>>, pending: Option<(u64, Vec<u8>)>, ct
     });
 }
 
+/// Where everything asked of the desktop runs (screen and file pickers, notifications). They share
+/// one connection to it, which only works while the runtime it was first used on does. So there's
+/// a single one, for as long as Hearth runs: with one each, the second picker never opened.
+pub fn desk() -> Result<&'static tokio::runtime::Runtime, String> {
+    static DESK: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> = std::sync::OnceLock::new();
+    DESK.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_name("desktop").enable_all().build().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 /// Ask the desktop's file picker for files (works inside sandboxes too). `parent` is Hearth's
 /// window: without it KDE may open the picker behind the window, so it looks like nothing happened.
 /// Closing the picker without choosing gives an empty list; a picker that can't open gives the
@@ -777,8 +787,7 @@ pub enum Pick {
 
 pub fn pick_files(title: &str, parent: Option<ashpd::WindowIdentifier>, kind: Pick) -> Result<Vec<PathBuf>, String> {
     use ashpd::desktop::file_chooser::{FileFilter, OpenFileOptions};
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-    rt.block_on(async {
+    desk()?.block_on(async {
         let proxy = ashpd::desktop::file_chooser::FileChooserProxy::new()
             .await
             .map_err(|e| format!("This desktop has no file picker Hearth can use ({e}). You can drop files on the window instead."))?;
