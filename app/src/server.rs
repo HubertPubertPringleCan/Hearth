@@ -38,6 +38,17 @@ const FILE_BACKLOG_LIMIT: usize = 4 * 1024 * 1024;
 const MAX_EMOJIS: usize = 250;
 /// Largest private message (or piece of one) passed on between members.
 const MAX_RELAY: usize = 512 * 1024;
+/// Someone who takes nothing in for this long is gone.
+pub const STUCK: Duration = Duration::from_secs(30);
+/// Uploads one member may have going, and downloads: at the same time, and waiting.
+const MAX_UPLOADS: usize = 100;
+const DOWNLOADS: usize = 6;
+const DOWNLOADS_WAITING: usize = 2000;
+/// Messages one member may send in one go, and per second after that.
+const TALK_BURST: f32 = 30.0;
+const TALK_PER_SEC: f32 = 3.0;
+/// Guests' files and pictures leave this much of the disk free.
+const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Who may connect to a server at all. Anyone else is dropped before a single byte is read.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -129,6 +140,12 @@ pub struct ServerStatus {
     pub started: u64,
     #[serde(default)]
     pub access: Access,
+    /// The port at `public_ip`, when the router chose it.
+    #[serde(default)]
+    pub public_port: Option<u16>,
+    /// It can answer the connection check's link itself (`netcheck`).
+    #[serde(default)]
+    pub checks: bool,
 }
 
 struct Upload {
@@ -141,6 +158,75 @@ struct Upload {
     text: String,
     emojis: Vec<EmojiRef>,
     name: String,
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Files and pictures one member asked for: a few are sent at the same time, the rest wait.
+#[derive(Default)]
+struct Downloads(Mutex<(VecDeque<Job>, usize)>);
+
+impl Downloads {
+    /// False when far too many are waiting already.
+    fn add(self: &Arc<Self>, job: Job) -> bool {
+        let mut g = self.0.lock().unwrap();
+        if g.0.len() >= DOWNLOADS_WAITING {
+            return false;
+        }
+        g.0.push_back(job);
+        if g.1 < DOWNLOADS {
+            g.1 += 1;
+            let me = self.clone();
+            std::thread::spawn(move || loop {
+                let mut g = me.0.lock().unwrap();
+                let Some(job) = g.0.pop_front() else {
+                    g.1 -= 1;
+                    return;
+                };
+                drop(g);
+                job();
+            });
+        }
+        true
+    }
+}
+
+/// How much a member may still say right now.
+struct Talk(f32, std::time::Instant);
+
+impl Talk {
+    fn may(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        self.0 = (self.0 + (now - self.1).as_secs_f32() * TALK_PER_SEC).min(TALK_BURST);
+        self.1 = now;
+        let ok = self.0 >= 1.0;
+        if ok {
+            self.0 -= 1.0;
+        }
+        ok
+    }
+}
+
+/// Whether the disk has room for this much more, with some to spare.
+fn has_room(dir: &std::path::Path, more: u64) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return true };
+    let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut v) } != 0 {
+        return true;
+    }
+    (v.f_bavail as u64).saturating_mul(v.f_frsize as u64) >= more.saturating_add(KEEP_FREE)
+}
+
+/// Systems often allow a program only 1024 open files and connections unless it asks for more.
+fn allow_more_files() {
+    unsafe {
+        let mut l: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 16_384 {
+            l.rlim_cur = l.rlim_max.min(16_384);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
+        }
+    }
 }
 
 struct Conn {
@@ -164,6 +250,8 @@ struct Conn {
     viewers: HashSet<u32>,
     need_key: HashSet<u32>,
     uploads: HashMap<u64, Upload>,
+    downloads: Arc<Downloads>,
+    talk: Talk,
     contact: Option<Contact>,
 }
 
@@ -331,9 +419,10 @@ impl State {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        if fs::write(&path, &bytes).is_ok() {
+        if has_room(&self.cfg.data_dir, bytes.len() as u64) && fs::write(&path, &bytes).is_ok() {
             for c in w.waiting.iter().filter_map(|c| self.conns.get(c)) {
-                send_picture(c.outbox.clone(), pic.to_string(), bytes.clone());
+                let (outbox, pic, bytes) = (c.outbox.clone(), pic.to_string(), bytes.clone());
+                c.downloads.add(Box::new(move || send_picture(outbox, pic, bytes)));
             }
         }
     }
@@ -434,6 +523,7 @@ impl State {
                         added: d.added,
                         last: d.last,
                         waiting: d.waiting,
+                        code: if c.is_admin { d.code.clone() } else { String::new() },
                         online: online(&|x| x.key == d.key),
                         this: d.key == c.key,
                     })
@@ -571,7 +661,7 @@ pub fn is_image_name(name: &str) -> bool {
 /// The address other computers on the home network use to reach this one.
 /// Replace a file with secrets or the guest list in it: readable by this user only, and never
 /// left half written.
-fn write_private<T: Serialize>(path: &std::path::Path, what: &T) {
+pub fn write_private<T: Serialize>(path: &std::path::Path, what: &T) {
     use std::os::unix::fs::OpenOptionsExt;
     let Ok(text) = serde_json::to_string_pretty(what) else { return };
     let tmp = path.with_extension("new");
@@ -601,7 +691,7 @@ fn with_port(a: &str, port: u16) -> String {
 }
 
 /// Reachable from the internet, as far as the address tells.
-fn is_public(ip: &IpAddr) -> bool {
+pub fn is_public(ip: &IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v) => !(v.is_private() || v.is_loopback() || v.is_link_local() || v.is_unspecified() || v.is_multicast() || v.is_documentation() || crate::tailnet::is_tailnet_ip(ip)),
         IpAddr::V6(v) => (v.segments()[0] & 0xe000) == 0x2000 && v.segments()[..2] != [0x2001, 0x0db8],
@@ -639,10 +729,28 @@ fn interface_ips() -> Vec<IpAddr> {
     out
 }
 
+/// The network connection `lan_ip` belongs to, like `enp3s0`.
+pub fn lan_interface() -> Option<String> {
+    home_connection().map(|(name, _)| name)
+}
+
 pub fn lan_ip() -> String {
+    if let Some((_, ip)) = home_connection() {
+        return ip.to_string();
+    }
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect("192.0.2.1:9")?;
+            s.local_addr()
+        })
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".into())
+}
+
+fn home_connection() -> Option<(String, std::net::Ipv4Addr)> {
     // The address of a real network connection (Wi-Fi or cable). VPN tunnels, Tailscale and
     // virtual-machine bridges are skipped: their addresses mean nothing to other computers.
-    let mut best: Option<std::net::Ipv4Addr> = None;
+    let mut best = None;
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut list) == 0 {
@@ -657,7 +765,7 @@ pub fn lan_ip() -> String {
                     let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
                     let ip = std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
                     if !virtual_if && ip.is_private() && best.is_none() {
-                        best = Some(ip);
+                        best = Some((name, ip));
                     }
                 }
                 cur = ifa.ifa_next;
@@ -665,16 +773,7 @@ pub fn lan_ip() -> String {
             libc::freeifaddrs(list);
         }
     }
-    if let Some(ip) = best {
-        return ip.to_string();
-    }
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| {
-            s.connect("192.0.2.1:9")?;
-            s.local_addr()
-        })
-        .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "127.0.0.1".into())
+    best
 }
 
 /// Accounts are stored by a one-way fingerprint of the number, never the number itself.
@@ -789,11 +888,14 @@ fn make_local_key(dir: &std::path::Path) -> String {
 /// Send a picture in slices, behind chat, voice and video.
 fn send_picture(outbox: Arc<Outbox>, id: String, bytes: Vec<u8>) {
     for (at, size, data) in crate::pictures::parts(&bytes) {
+        while outbox.queued(Lane::Bulk) > FILE_BACKLOG_LIMIT && !outbox.is_closed() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         outbox.push(Lane::Bulk, encode_json(&S2C::PicturePart { id: id.clone(), at, size, data }));
     }
 }
 
-fn write_status(cfg: &ServerConfig, public_ip: Option<String>, upnp: &str) {
+fn write_status(cfg: &ServerConfig, public_ip: Option<String>, public_port: u16, upnp: &str) {
     let status = ServerStatus {
         pid: std::process::id(),
         name: cfg.name.clone(),
@@ -803,6 +905,8 @@ fn write_status(cfg: &ServerConfig, public_ip: Option<String>, upnp: &str) {
         upnp: upnp.into(),
         started: now_secs(),
         access: cfg.access,
+        public_port: Some(public_port),
+        checks: true,
     };
     if let Ok(s) = serde_json::to_string_pretty(&status) {
         let _ = fs::write(cfg.data_dir.join("status.json"), s);
@@ -822,7 +926,7 @@ fn open_with_upnp(port: u16) -> Result<IpAddr, String> {
 fn router_loop(cfg: ServerConfig, state: Arc<Mutex<State>>) {
     let mut outside = cfg.port;
     loop {
-        let quick = crate::natpmp::router().ok_or_else(|| "no router found".to_string()).and_then(|r| Ok((r, crate::natpmp::open(r, cfg.port, outside)?)));
+        let quick = crate::natpmp::router().ok_or_else(|| "no router found".to_string()).and_then(|r| Ok((r, crate::natpmp::open(r, cfg.port, outside, crate::natpmp::LEASE)?)));
         let (result, by, again) = match quick {
             Ok((r, o)) => {
                 outside = o.port;
@@ -850,7 +954,7 @@ fn router_loop(cfg: ServerConfig, state: Arc<Mutex<State>>) {
             Err(e) => format!("failed: {e}"),
         };
         println!("Router: {} {}", st.router, by);
-        write_status(&st.cfg, st.public_ip.clone(), &st.router);
+        write_status(&st.cfg, st.public_ip.clone(), st.public_port, &st.router);
         if before != (st.public_ip.clone(), st.public_port) {
             st.tell_addrs();
         }
@@ -861,13 +965,14 @@ fn router_loop(cfg: ServerConfig, state: Arc<Mutex<State>>) {
 }
 
 pub fn run_server(cfg: ServerConfig) -> io::Result<()> {
+    allow_more_files();
     fs::create_dir_all(&cfg.data_dir)?;
     let listener = TcpListener::bind(("::", cfg.port)).or_else(|_| TcpListener::bind(("0.0.0.0", cfg.port)))?;
     fs::write(cfg.data_dir.join("server.pid"), std::process::id().to_string())?;
     // Router forwarding only makes sense (and is only allowed) for internet servers.
     let mut cfg = cfg;
     cfg.upnp &= cfg.access == Access::Internet;
-    write_status(&cfg, None, if cfg.upnp { "trying" } else { "off" });
+    write_status(&cfg, None, cfg.port, if cfg.upnp { "trying" } else { "off" });
     println!("Who can connect: {}", cfg.access.label());
     println!(
         "Hearth host \"{}\" listening on port {} (home network: {}:{}, web app: http://{}:{}/)",
@@ -935,7 +1040,11 @@ pub fn run_server(cfg: ServerConfig) -> io::Result<()> {
                     let _ = route_conn(st, &door, s, false, ticket);
                 });
             }
-            Err(e) => eprintln!("accept failed: {e}"),
+            Err(e) => {
+                eprintln!("accept failed: {e}");
+                // Out of something: don't spin until it's back.
+                std::thread::sleep(Duration::from_millis(200));
+            }
         }
     }
     Ok(())
@@ -972,6 +1081,13 @@ fn route_conn(state: Arc<Mutex<State>>, door: &Door, stream: TcpStream, guest: b
             return serve(state, Box::new(r), Box::new(w), stream, peer.is_loopback() && !guest, None);
         }
     }
+    if ticket.is_some() {
+        // Not while holding the lock: a stranger may take their time.
+        let dir = state.lock().unwrap().cfg.data_dir.clone();
+        if crate::netcheck::answer_test(&dir, &stream) {
+            return Ok(());
+        }
+    }
     let sock = stream.try_clone()?;
     let r = crate::door::answer(stream, &door.id, &door.guard, |c| {
         let st = state.lock().unwrap();
@@ -986,7 +1102,13 @@ fn route_conn(state: Arc<Mutex<State>>, door: &Door, stream: TcpStream, guest: b
     }
     drop(ticket);
     match r {
-        Ok((caller, r, w)) => serve(state, Box::new(r), Box::new(w), sock, false, Some(caller)),
+        Ok((caller, r, w)) => {
+            let Some(_seat) = door.guard.seat(caller.device) else {
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+                return Ok(());
+            };
+            serve(state, Box::new(r), Box::new(w), sock, false, Some(caller))
+        }
         Err(e) => {
             let _ = sock.shutdown(std::net::Shutdown::Both);
             Err(e)
@@ -1098,6 +1220,8 @@ pub fn admit(
         viewers: HashSet::new(),
         need_key: HashSet::new(),
         uploads: HashMap::new(),
+        downloads: Arc::default(),
+        talk: Talk(TALK_BURST, std::time::Instant::now()),
         contact: contact.and_then(Contact::clean),
     };
     let background = conn.profile.look.picture.clone();
@@ -1124,6 +1248,12 @@ pub fn admit(
         st.want_picture(&p, Some(id), None);
     }
     st.broadcast(&S2C::MemberJoined { member }, Some(id));
+    if is_admin {
+        // Whoever knocked while no admin was here.
+        for r in st.accounts.values().filter(|r| r.keys.iter().any(|d| d.waiting)) {
+            outbox.send(&S2C::Notice { text: format!("{} is waiting to be let in", r.profile.name) });
+        }
+    }
     if caller.is_some() {
         outbox.send(&S2C::Addresses { addrs: st.addrs() });
     }
@@ -1174,6 +1304,7 @@ fn serve(state: Arc<Mutex<State>>, r: Box<dyn Read + Send>, w: Box<dyn Write + S
         });
     }
     let _closer = crate::proto::CloseOnDrop(outbox.clone());
+    sock.set_write_timeout(Some(STUCK))?;
     sock.set_read_timeout(Some(Duration::from_secs(15)))?;
     let mut reader = BufReader::with_capacity(256 * 1024, r);
     let (kind, body) = read_packet(&mut reader)?;
@@ -1304,9 +1435,12 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             if text.is_empty() || !st.channels.iter().any(|c| c.id == channel) {
                 return;
             }
-            let Some((name, account)) = st.conns.get(&id).map(|c| (c.profile.name.clone(), c.account.clone())) else {
+            let Some(c) = st.conns.get_mut(&id) else { return };
+            if !c.talk.may() {
+                c.outbox.send(&S2C::Notice { text: "That was too fast, so your last message wasn't sent. Wait a moment.".into() });
                 return;
-            };
+            }
+            let (name, account) = (c.profile.name.clone(), c.account.clone());
             let emojis = match &sticker {
                 Some(s) => {
                     st.want_picture(&s.id, Some(id), None);
@@ -1330,7 +1464,9 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             st.post(msg);
         }
         C2S::UploadBegin { upload_id, channel, text, name, size, emojis } => {
-            match begin_upload(&mut st, channel, &name, &text, size, emojis) {
+            let going = st.conns.get(&id).map_or(0, |c| if c.uploads.contains_key(&upload_id) { MAX_UPLOADS } else { c.uploads.len() });
+            let begun = if going >= MAX_UPLOADS { Err("Too many files at once".into()) } else { begin_upload(&mut st, channel, &name, &text, size, emojis) };
+            match begun {
                 Ok(up) => {
                     if let Some(c) = st.conns.get_mut(&id) {
                         c.uploads.insert(upload_id, up);
@@ -1347,10 +1483,13 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             }
         }
         C2S::FetchFile { file_id, request_id } => {
-            let Some(outbox) = st.conns.get(&id).map(|c| c.outbox.clone()) else { return };
+            let Some((outbox, downloads)) = st.conns.get(&id).map(|c| (c.outbox.clone(), c.downloads.clone())) else { return };
             let path = st.files_dir().join(file_id.to_string());
             drop(st);
-            std::thread::spawn(move || send_file(outbox, path, request_id));
+            let ob = outbox.clone();
+            if !downloads.add(Box::new(move || send_file(ob, path, request_id))) {
+                outbox.send(&S2C::FileMissing { request_id });
+            }
         }
         C2S::JoinCall { channel } => {
             if !st.channels.iter().any(|c| c.id == channel && c.kind == ChannelKind::Voice) {
@@ -1411,14 +1550,14 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
         }
         C2S::GetPicture { id: pic } => {
             let Some(path) = st.picture_path(&pic) else { return };
-            let Some(outbox) = st.conns.get(&id).map(|c| c.outbox.clone()) else { return };
+            let Some((outbox, downloads)) = st.conns.get(&id).map(|c| (c.outbox.clone(), c.downloads.clone())) else { return };
             if path.exists() {
                 drop(st);
-                std::thread::spawn(move || {
-                    if let Ok(bytes) = fs::read(path) {
+                downloads.add(Box::new(move || {
+                    if let Some(bytes) = fs::read(path).ok().filter(|_| !outbox.is_closed()) {
                         send_picture(outbox, pic, bytes);
                     }
-                });
+                }));
             } else {
                 st.want_picture(&pic, None, Some(id));
             }
@@ -1567,7 +1706,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             }
             st.save_config();
             let cfg = st.cfg.clone();
-            write_status(&cfg, st.public_ip.clone(), &st.router);
+            write_status(&cfg, st.public_ip.clone(), st.public_port, &st.router);
             st.broadcast(&S2C::Settings { settings: st.settings() }, None);
         }
         C2S::GetGuests => {
@@ -1697,6 +1836,10 @@ fn begin_upload(st: &mut State, channel: u32, name: &str, text: &str, size: u64,
     if !st.channels.iter().any(|c| c.id == channel) {
         return Err("That channel no longer exists".into());
     }
+    let coming: u64 = st.conns.values().flat_map(|c| c.uploads.values()).map(|u| u.size - u.received).sum();
+    if !has_room(&st.cfg.data_dir, coming.saturating_add(size)) {
+        return Err("The host's disk is almost full".into());
+    }
     let file_id = st.next_file;
     st.next_file += 1;
     let path = st.files_dir().join(file_id.to_string());
@@ -1769,22 +1912,19 @@ pub fn web_upload(
         let id = *st.tokens.get(token).ok_or("Not signed in")?;
         (id, begin_upload(&mut st, channel, name, text, size, Vec::new())?)
     };
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut left = size;
-    while left > 0 {
-        let want = left.min(buf.len() as u64) as usize;
-        let n = body.read(&mut buf[..want]).map_err(|e| e.to_string())?;
-        if n == 0 {
-            let _ = fs::remove_file(&up.path);
-            return Err("The upload broke off".into());
-        }
-        up.file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        left -= n as u64;
+    if io::copy(&mut body.take(size), &mut up.file).ok() != Some(size) {
+        let _ = fs::remove_file(&up.path);
+        return Err("The upload broke off".into());
     }
     up.received = size;
     let mut st = state.lock().unwrap();
     post_upload(&mut st, id, up);
     Ok(())
+}
+
+/// The address the host typed in for this server, if any.
+pub fn typed_address(state: &Arc<Mutex<State>>) -> String {
+    state.lock().unwrap().book.address.clone()
 }
 
 /// What anyone may know about this server before joining (for connection tests).
@@ -1852,6 +1992,9 @@ fn on_file_data(state: &Arc<Mutex<State>>, id: u32, body: &[u8]) {
 }
 
 fn send_file(outbox: Arc<Outbox>, path: PathBuf, request_id: u64) {
+    if outbox.is_closed() {
+        return;
+    }
     let Ok(mut f) = File::open(&path) else {
         outbox.send(&S2C::FileMissing { request_id });
         return;

@@ -355,6 +355,9 @@ impl HearthApp {
             self.setup_progress(ui);
             if let Some(e) = self.setup.as_ref().and_then(|s| s.join_error.clone()) {
                 ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                if ui.button("Find out why").clicked() {
+                    self.check_joining(ctx, &code);
+                }
             }
         });
         ui.add_space(10.0);

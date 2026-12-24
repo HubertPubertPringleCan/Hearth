@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 /// The private proxy Hearth's own Tailscale offers on this computer.
 pub const SOCKS_PORT: u16 = 41077;
-const INVITE_PREFIX: &str = "hearth1:";
+pub const INVITE_PREFIX: &str = "hearth1:";
 
 /// Where Hearth keeps its own Tailscale (the same folder inside and outside a sandbox).
 pub fn dir() -> PathBuf {
@@ -117,7 +117,7 @@ fn host_cmd(program: &str, args: &[String]) -> Command {
     c
 }
 
-fn run_host(program: &str, args: &[String], timeout: Duration) -> Result<(bool, String), String> {
+pub fn run_host(program: &str, args: &[String], timeout: Duration) -> Result<(bool, String), String> {
     let mut child = host_cmd(program, args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -619,13 +619,13 @@ pub fn needs_network(addr: &str) -> bool {
     is_mesh_host(&split_host_port(addr).0)
 }
 
-fn is_mesh_host(host: &str) -> bool {
+pub fn is_mesh_host(host: &str) -> bool {
     host.ends_with(".ts.net")
         || host.starts_with("hearth-")
         || host.parse::<std::net::IpAddr>().map_or(false, |ip| crate::tailnet::is_tailnet_ip(&ip))
 }
 
-fn split_host_port(addr: &str) -> (String, u16) {
+pub fn split_host_port(addr: &str) -> (String, u16) {
     let a = addr.trim();
     if let Ok(sa) = a.parse::<SocketAddr>() {
         return (sa.ip().to_string(), sa.port());

@@ -104,16 +104,26 @@ fn map(s: &UdpSocket, inside: u16, outside: u16, secs: u32) -> Result<(u16, u32)
     Ok((u16::from_be_bytes([a[10], a[11]]), u32::from_be_bytes([a[12], a[13], a[14], a[15]])))
 }
 
-/// Open `port` towards this computer, or keep it open. `outside` is the port to ask for there: the
-/// one the router gave last time.
-pub fn open(router: SocketAddr, port: u16, outside: u16) -> Result<Opened, String> {
-    let s = line_to(router)?;
-    let a: [u8; 12] = ask(&s, &[0, 0])?;
+/// The router's address on the internet. Changes nothing.
+pub fn address(router: SocketAddr) -> Result<Ipv4Addr, String> {
+    ask_address(&line_to(router)?)
+}
+
+fn ask_address(s: &UdpSocket) -> Result<Ipv4Addr, String> {
+    let a: [u8; 12] = ask(s, &[0, 0])?;
     let ip = Ipv4Addr::new(a[8], a[9], a[10], a[11]);
     if ip.is_unspecified() {
         return Err("the router isn't connected to the internet".into());
     }
-    let (outside, secs) = map(&s, port, outside, LEASE)?;
+    Ok(ip)
+}
+
+/// Open `port` towards this computer for `secs`, or keep it open. `outside` is the port to ask for there: the
+/// one the router gave last time.
+pub fn open(router: SocketAddr, port: u16, outside: u16, secs: u32) -> Result<Opened, String> {
+    let s = line_to(router)?;
+    let ip = ask_address(&s)?;
+    let (outside, secs) = map(&s, port, outside, secs)?;
     if outside == 0 || secs == 0 {
         return Err("the router didn't open the port".into());
     }
@@ -160,7 +170,7 @@ mod tests {
     fn opens_and_closes_a_port() {
         // The first question gets lost, and the router picks another port.
         let (at, t) = pretend(vec![vec![], IP.to_vec(), mapped(7777, 40001, 600), mapped(7777, 0, 0)]);
-        assert_eq!(open(at, 7777, 7777).unwrap(), Opened { ip: Ipv4Addr::new(203, 0, 113, 7), port: 40001, secs: 600 });
+        assert_eq!(open(at, 7777, 7777, LEASE).unwrap(), Opened { ip: Ipv4Addr::new(203, 0, 113, 7), port: 40001, secs: 600 });
         close(at, 7777).unwrap();
         let asked = t.join().unwrap();
         assert_eq!(asked[1], [0, 0]);
@@ -171,13 +181,13 @@ mod tests {
     #[test]
     fn a_no_is_explained_and_odd_answers_are_ignored() {
         let (at, _) = pretend(vec![IP.to_vec(), vec![0, 130, 0, 2, 0, 0, 0, 9]]);
-        assert!(open(at, 7777, 7777).unwrap_err().contains("doesn't allow"));
+        assert!(open(at, 7777, 7777, LEASE).unwrap_err().contains("doesn't allow"));
         for odd in [vec![1], vec![9; 64], vec![0, 128, 0, 0], mapped(1, 1, 1)] {
             let (at, _) = pretend(vec![odd; 3]);
-            assert!(open(at, 7777, 7777).is_err());
+            assert!(open(at, 7777, 7777, LEASE).is_err());
         }
         let (at, _) = pretend(vec![IP.to_vec(), mapped(22, 22, 600)]);
-        assert!(open(at, 7777, 7777).unwrap_err().contains("another port"));
+        assert!(open(at, 7777, 7777, LEASE).unwrap_err().contains("another port"));
     }
 
     #[test]

@@ -333,7 +333,10 @@ impl HearthApp {
                         }
                     });
                     note(ui, format!("On {}, asked: {}", if d.name.is_empty() { "a device" } else { &d.name }, local_time(d.added)));
+                    // The name and picture are their own choice; the code is what you gave out.
+                    note(ui, if d.code.is_empty() { "Used a code that wasn't made for anyone by name.".to_string() } else { format!("Used the code you made for: {}", d.code) });
                 }
+                note(ui, "Anyone can pick any name. If you're not sure, ask your friend another way before you let them in.");
             });
         }
 

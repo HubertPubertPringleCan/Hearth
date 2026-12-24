@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "hearth"
-version = "1.0.5"
+version = "1.0.6"
 dependencies = [
  "ashpd",
  "base64 0.23.1",

@@ -27,7 +27,7 @@ A server can also take people straight from the internet. Each friend gets a cod
 
 **Set it up.** In your server's ⚙ Settings, set "Who can join" to **From anywhere, with a code**. Your router has to let connections in on the server's port (7777 unless you changed it). Tick "Open the port on my router automatically" (it works with routers that offer NAT-PMP or UPnP), or forward that port to your computer yourself and type your home's internet address (or a name for it) under **Guests > Your own address**. A password isn't needed for this.
 
-**Invite people.** Press **Invite** in the server, say who the code is for and how long it's good, and send it to that person privately. It works once. They paste it into "Server Code" under "Join a server". Turn on "Ask me before letting new people in" if you want to say yes to each one.
+**Invite people.** Press **Invite** in the server, say who the code is for and how long it's good, and send it to that person privately. It works once. They paste it into "Server Code" under "Join a server". The code is enough to get in, also while you're away, as long as the server is running. If you'd rather say yes to each new person first, turn on "Ask me before letting new people in" under **Guests**.
 
 On a computer without a screen, run the server and make codes from the command line:
 
@@ -44,3 +44,19 @@ hearth --invite --data DIR --admin --hours 1        # may manage the server
 **When your home address changes.** Apps that are connected learn new addresses by themselves. If someone's app can't find the server any more, send them any new code for it, or an address code (**Guests > Copy address code**), which you can give to everybody: it never lets anyone new in.
 
 **Limits.** Your internet connection has to accept incoming connections. Some providers share one address among several homes, and then this can't work; use Tailscale. Web browsers, and so phones, can't join from the internet. Once your account number has devices on a server, a browser can't use that number there either, not even over Tailscale: give the browser its own.
+
+What an open port shows: nothing. Whoever knocks without a code or a known device gets no answer at all, and is shut out after 20 wrong tries. Servers that start with the computer also run locked in, where they can't see your other files (on systems that allow it). If you open the web page through a name of your own, type that name in as the server's address, or the page is refused.
+
+## Will it work on my network?
+
+**Connection check** finds out, and says what's in the way if it doesn't.
+
+- **Join a server:** paste the code your friend sent. It tries every way to their server, without joining or using up the code. You also get there with "Find out why" when a connection fails.
+- **Host a server:** press "Can I host?" on the home screen. It looks at your firewall, VPN, router and internet address. Then "Test it from outside" shows a link to open on a phone with Wi-Fi off, or to send to a friend. That's the only sure way to know, and it needs no outside service. The port is closed again afterwards.
+
+On a computer without a screen:
+
+```
+hearth --check-join CODE
+hearth --check-host --data DIR --outside
+```

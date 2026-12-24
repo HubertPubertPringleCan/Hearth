@@ -354,6 +354,8 @@ pub struct GuestDevice {
     pub added: u64,
     pub last: u64,
     pub waiting: bool,
+    /// Who the code they came with was made for.
+    pub code: String,
     pub online: bool,
     /// The device this was asked from.
     pub this: bool,
@@ -583,6 +585,11 @@ pub enum Lane {
     Bulk = 2,
 }
 
+/// The most that may wait for one connection: chat and voice, and everything together. Whoever is
+/// this far behind isn't reading, and is hung up on instead of filling the memory.
+const MAX_WAITING: usize = 32 * 1024 * 1024;
+const MAX_WAITING_ALL: usize = 128 * 1024 * 1024;
+
 #[derive(Default)]
 struct OutboxInner {
     lanes: [VecDeque<Vec<u8>>; 3],
@@ -617,6 +624,9 @@ impl Outbox {
         }
         g.bytes[lane as usize] += packet.len();
         g.lanes[lane as usize].push_back(packet);
+        if g.bytes[Lane::Control as usize] > MAX_WAITING || g.bytes.iter().sum::<usize>() > MAX_WAITING_ALL {
+            *g = OutboxInner { closed: true, ..Default::default() };
+        }
         drop(g);
         self.cv.notify_one();
     }
@@ -716,5 +726,14 @@ mod tests {
         p.look.dim = 250;
         p.clean();
         assert_eq!((p.name.as_str(), p.about.chars().count(), p.look.picture, p.look.dim), ("🔥Sam🧭", MAX_ABOUT, None, 100));
+    }
+
+    #[test]
+    fn whoever_never_reads_is_hung_up_on() {
+        let o = Outbox::default();
+        for _ in 0..100 {
+            o.push(Lane::Control, vec![0; 1024 * 1024]);
+        }
+        assert!(o.is_closed() && o.queued(Lane::Control) == 0);
     }
 }

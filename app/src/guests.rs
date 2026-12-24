@@ -38,6 +38,8 @@ pub struct Device {
     pub last: u64,
     /// Not approved by an admin yet.
     pub waiting: bool,
+    /// Who the code it came with was made for, in the host's words.
+    pub code: String,
 }
 
 /// A code that hasn't been used yet. Only what's needed to recognise its pass is kept.
@@ -58,7 +60,7 @@ pub struct PassRecord {
 #[serde(default)]
 pub struct Book {
     pub passes: Vec<PassRecord>,
-    /// New people wait until an admin lets them in.
+    /// New people wait until an admin lets them in. Otherwise a code is enough.
     pub approve: bool,
     /// An address or name of this server typed in by an admin.
     pub address: String,
@@ -137,7 +139,7 @@ pub fn enter(accounts: &mut Accounts, book: &mut Book, c: &Caller, account: &str
     rec.removed = false;
     rec.keyed = true;
     rec.admin |= pass.admin;
-    rec.keys.push(Device { key, name: name.to_string(), added: now, last: now, waiting });
+    rec.keys.push(Device { key, name: name.to_string(), added: now, last: now, waiting, code: pass.label });
     Ok(if waiting { Entry::Wait } else { Entry::In(account) })
 }
 
@@ -236,5 +238,17 @@ mod tests {
         assert_eq!(clean_address(" home.example.org:7777 ").as_deref(), Some("home.example.org:7777"));
         assert!(clean_address("[2001:db8::1]:7777").is_some());
         assert!(clean_address("a b").is_none() && clean_address("x\"y").is_none());
+    }
+
+    #[test]
+    fn a_code_is_enough_unless_the_host_wants_to_be_asked() {
+        // The host may be away when someone joins.
+        for (kept, waits) in [("{}", false), (r#"{"passes":[],"approve":false,"address":""}"#, false), (r#"{"approve":true}"#, true)] {
+            let mut b: Book = serde_json::from_str(kept).unwrap();
+            let pass = b.make_pass(false, None, 1, "Sam", 100).unwrap().0;
+            let c = Caller { device: [9; 32], pass: Some(door::pass_public(&pass)) };
+            let r = enter(&mut Accounts::new(), &mut b, &c, "sam", "pc", 100).unwrap();
+            assert_eq!(r == Entry::Wait, waits, "{kept}");
+        }
     }
 }

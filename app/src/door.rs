@@ -213,6 +213,11 @@ const OUT_FOR: Duration = Duration::from_secs(15 * 60);
 const AT_ONCE: u32 = 8;
 const AT_ONCE_ALL: u32 = 200;
 const ADDRESSES_KEPT: usize = 20_000;
+/// Addresses that got in lately: a crowd of strangers doesn't keep them out.
+const FRIENDS_KEPT: usize = 1000;
+const FRIEND_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Connections one device may have at the same time.
+const PER_DEVICE: u32 = 12;
 
 #[derive(Default, Clone, Copy)]
 struct Tries {
@@ -228,6 +233,27 @@ pub struct Guard {
     tries: Mutex<(HashMap<IpAddr, Tries>, u32)>,
     /// Knocks already used, and when.
     used: Mutex<HashMap<[u8; NONCE], u64>>,
+    friends: Mutex<HashMap<IpAddr, Instant>>,
+    /// How many connections each device has.
+    inside: Mutex<HashMap<Key, u32>>,
+}
+
+/// One connection of a device that got in.
+pub struct Seat {
+    guard: Arc<Guard>,
+    device: Key,
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut g = self.guard.inside.lock().unwrap();
+        if let Some(n) = g.get_mut(&self.device) {
+            *n -= 1;
+            if *n == 0 {
+                g.remove(&self.device);
+            }
+        }
+    }
 }
 
 /// One connection that's still at the door.
@@ -265,6 +291,7 @@ impl Guard {
     pub fn step_up(self: &Arc<Self>, ip: IpAddr) -> Option<Ticket> {
         let from = network_of(ip);
         let now = Instant::now();
+        let friend = self.friends.lock().unwrap().get(&from).is_some_and(|t| now - *t < FRIEND_FOR);
         let mut g = self.tries.lock().unwrap();
         if g.0.len() >= ADDRESSES_KEPT {
             g.0.retain(|_, t| t.here > 0 || t.out_until.is_some_and(|u| u > now) || t.since.is_some_and(|s| now - s < TRIES_OVER));
@@ -272,7 +299,7 @@ impl Guard {
                 g.0.retain(|_, t| t.here > 0);
             }
         }
-        if g.1 >= AT_ONCE_ALL {
+        if g.1 >= AT_ONCE_ALL && !friend {
             return None;
         }
         let t = g.0.entry(from).or_default();
@@ -304,6 +331,24 @@ impl Guard {
         if let Some(t) = self.tries.lock().unwrap().0.get_mut(&network_of(ip)) {
             (t.wrong, t.since) = (0, None);
         }
+        let now = Instant::now();
+        let mut f = self.friends.lock().unwrap();
+        if f.len() >= FRIENDS_KEPT {
+            let oldest = f.iter().min_by_key(|(_, t)| **t).map(|(a, _)| *a);
+            oldest.map(|a| f.remove(&a));
+        }
+        f.insert(network_of(ip), now);
+    }
+
+    /// A place for one more connection of this device, unless it has plenty.
+    pub fn seat(self: &Arc<Self>, device: Key) -> Option<Seat> {
+        let mut g = self.inside.lock().unwrap();
+        let n = g.entry(device).or_default();
+        if *n >= PER_DEVICE {
+            return None;
+        }
+        *n += 1;
+        Some(Seat { guard: self.clone(), device })
     }
 
     /// Whether this knock is new (and remember it).
@@ -866,5 +911,25 @@ mod tests {
         assert!(Identity::load(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"broken");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_crowd_keeps_out_strangers_but_not_friends() {
+        let g = Arc::new(Guard::default());
+        let ip = |a: u8, b: u8| IpAddr::from([52, 1, a, b]);
+        g.right(ip(9, 9));
+        let crowd: Vec<_> = (0..250).filter_map(|i| g.step_up(ip(i, 1))).collect();
+        assert_eq!(crowd.len(), AT_ONCE_ALL as usize);
+        assert!(g.step_up(ip(8, 8)).is_none(), "a stranger");
+        assert!(g.step_up(ip(9, 9)).is_some(), "someone who was in before");
+    }
+
+    #[test]
+    fn a_device_gets_so_many_connections() {
+        let g = Arc::new(Guard::default());
+        let mut seats: Vec<_> = (0..PER_DEVICE).map(|_| g.seat([1; 32]).unwrap()).collect();
+        assert!(g.seat([1; 32]).is_none() && g.seat([2; 32]).is_some());
+        seats.pop();
+        assert!(g.seat([1; 32]).is_some());
     }
 }

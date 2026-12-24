@@ -249,6 +249,9 @@ impl HearthApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("🖥  Your servers").size(20.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Can I host?").on_hover_text("Find out whether friends could reach this computer without Tailscale").clicked() {
+                        self.check_hosting(None, None);
+                    }
                     if ui.button("+ Host another").on_hover_text("Run another server on this computer").clicked() {
                         let port = self.settings.hosted.iter().map(|h| h.port).max().unwrap_or(DEFAULT_PORT - 1) + 1;
                         let cfg = ServerConfig {
@@ -580,7 +583,11 @@ impl HearthApp {
                 }
                 if status.is_some() {
                     let open = self.show_qr == Some(i);
-                    if ui.add(egui::Button::new("📱 Test from your phone").selected(open)).clicked() {
+                    if internet {
+                        if ui.button("🔍 Check the connection").on_hover_text("Find out whether friends can reach it from the internet, and test it with your phone").clicked() {
+                            self.check_hosting(Some(cfg.data_dir.clone()), None);
+                        }
+                    } else if ui.add(egui::Button::new("📱 Test from your phone").selected(open)).clicked() {
                         self.show_qr = if open { None } else { Some(i) };
                     }
                     if tail.is_some() {
@@ -625,7 +632,7 @@ impl HearthApp {
     pub(super) fn host_edit_window(&mut self, ctx: &egui::Context) {
         let Some((idx, mut cfg, mut autostart)) = self.host_edit.take() else { return };
         let mut open = true;
-        let mut save = false;
+        let (mut save, mut check) = (false, false);
         let new = idx == usize::MAX;
         egui::Window::new(if new { "Host another server" } else { "Server settings" })
             .open(&mut open)
@@ -670,6 +677,7 @@ impl HearthApp {
                             .color(c_muted()),
                         );
                     }
+                    check = ui.button("Check whether that works here").clicked();
                 } else {
                     cfg.upnp = false;
                 }
@@ -691,6 +699,11 @@ impl HearthApp {
                     }
                 });
             });
+        if check {
+            // A server that keeps its port is checked as it runs; otherwise just the port.
+            let same = self.settings.hosted.get(idx).filter(|h| h.port == cfg.port).map(|h| h.data_dir.clone());
+            self.check_hosting(same, Some(cfg.port));
+        }
         if save {
             if new {
                 self.settings.hosted.push(cfg.clone());
@@ -785,6 +798,7 @@ impl HearthApp {
                     ui.spinner();
                 }
             });
+            let failed = self.probe.as_ref().is_some_and(|p| matches!(&*p.lock().unwrap(), Some(Err(_))));
             if let Some(p) = &self.probe {
                 match p.lock().unwrap().as_ref() {
                     Some(Ok(m)) => {
@@ -795,6 +809,10 @@ impl HearthApp {
                     }
                     None => {}
                 }
+            }
+            if failed && ui.button("Find out why").clicked() {
+                let text = if self.join_code.trim().is_empty() { self.join_addr.clone() } else { self.join_code.clone() };
+                self.check_joining(ctx, &text);
             }
             let code = self.join_code.trim();
             if let Some(inv) = crate::mesh::decode_invite(if code.is_empty() { &self.join_addr } else { code }) {
@@ -886,13 +904,16 @@ impl HearthApp {
                         ui.label(RichText::new(e).size(12.0).color(c_muted()));
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
-                            let w = 260.0;
+                            let w = 388.0;
                             ui.add_space((ui.available_width() - w) / 2.0);
                             if ui.add(accent_button("Retry").min_size(vec2(120.0, 32.0))).clicked() {
                                 if let Some(c) = &self.client {
                                     let (a, p) = (c.addr.clone(), self.join_password.clone());
                                     self.connect(&ctx, a, p);
                                 }
+                            }
+                            if ui.add(egui::Button::new("Find out why").min_size(vec2(120.0, 32.0))).clicked() {
+                                self.check_joining(&ctx, &addr);
                             }
                             if ui.add(egui::Button::new("Cancel").min_size(vec2(120.0, 32.0))).clicked() {
                                 if let Some(c) = &self.client {

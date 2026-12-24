@@ -11,6 +11,7 @@ mod looks;
 mod maker;
 mod meshui;
 mod messages;
+mod netcheck;
 mod network;
 mod pics;
 mod profile;
@@ -411,6 +412,8 @@ pub struct HearthApp {
     serve_urls: Arc<std::sync::Mutex<HashMap<u16, String>>>,
     /// The private network window.
     show_network: bool,
+    /// The connection check, while its window is open.
+    check: Option<netcheck::CheckWin>,
     /// Sign-in progress text (the page to finish on).
     net_progress: Arc<std::sync::Mutex<Option<String>>>,
     net_busy: Arc<std::sync::atomic::AtomicBool>,
@@ -591,6 +594,7 @@ impl HearthApp {
             pending_join_call: false,
             test_person: None,
             probe: None,
+            check: None,
             show_qr: None,
             screen_test: None,
             tailnet: Arc::new(std::sync::Mutex::new(None)),
@@ -661,6 +665,11 @@ impl HearthApp {
             }
             Ok("server") => app.server_draft = Some(ServerDraft::default()),
             Ok("network") => app.show_network = true,
+            Ok("check-join") => app.check_joining(&cc.egui_ctx, &std::env::var("HEARTH_CHECK").unwrap_or_default()),
+            Ok("check-host") => {
+                let first = app.settings.hosted.first().map(|h| h.data_dir.clone());
+                app.check_hosting(first, None);
+            }
             Ok("setup") => app.open_setup(false),
             Ok("invite") => app.invite = Some((0, Arc::new(std::sync::Mutex::new(None)))),
             Ok("soundboard") => {
@@ -1574,6 +1583,7 @@ impl eframe::App for HearthApp {
         self.host_remove_window(&ctx);
         self.invite_window(&ctx);
         self.network_window(&ctx);
+        self.check_window(&ctx);
         self.image_window(&ctx);
         self.drop_overlay(&ctx);
         self.toasts(&ctx);
@@ -1639,6 +1649,7 @@ impl eframe::App for HearthApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         crate::dnd::stop();
+        self.end_check();
         self.settings.save();
         self.end_away();
         self.disconnect();

@@ -35,7 +35,7 @@ fn percent_decode(s: &str) -> String {
         match b[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < b.len() => {
-                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
                     out.push(v);
                     i += 2;
                 } else {
@@ -111,12 +111,49 @@ fn content_type(name: &str) -> &'static str {
     }
 }
 
+/// The longest start of a request (an upload's text is part of it).
+const MAX_HEAD: u64 = 128 * 1024;
+
+/// The name in "name:port", without the port.
+fn host_name(host: &str) -> &str {
+    match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    }
+}
+
+/// Whether a browser's request comes from Hearth's own page. Any website may try to talk to a
+/// server on this computer or network from the visitor's browser, which says whose page it is
+/// (`Origin`). A website can also point its own name at a private address: names that anyone could
+/// own don't count then, except `ours`, the one the host typed in. Other programs send no origin.
+fn own_page(headers: &HashMap<String, String>, ours: &str) -> bool {
+    let Some(origin) = headers.get("origin") else { return true };
+    let origin = origin.split_once("://").map_or("", |(_, o)| o).to_ascii_lowercase();
+    ["x-forwarded-host", "host"].iter().filter_map(|h| headers.get(*h)).any(|host| {
+        let host = host.to_ascii_lowercase();
+        let name = host_name(&host);
+        let private = name.parse::<std::net::IpAddr>().is_ok()
+            || (!name.is_empty() && !name.contains('.'))
+            || [".ts.net", ".local", ".lan", ".internal", ".home.arpa", ".localhost"].iter().any(|e| name.ends_with(e))
+            || (!ours.is_empty() && name == host_name(&ours.to_ascii_lowercase()));
+        private && host == origin
+    })
+}
+
 pub fn handle_http(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
-    let req = read_request(&mut reader)?;
+    let mut head = (&mut reader).take(MAX_HEAD);
+    let req = read_request(&mut head)?;
+    if head.limit() == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "request too long"));
+    }
     let mut w = stream.try_clone()?;
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/ws") if req.headers.get("upgrade").map_or(false, |u| u.eq_ignore_ascii_case("websocket")) => {
+            let ours = server::typed_address(&state);
+            if !own_page(&req.headers, &ours) {
+                return respond(&mut w, "403 Forbidden", "text/plain", b"Open Hearth's own page instead", "");
+            }
             websocket(state, stream, reader, &req, guest)
         }
         ("GET" | "HEAD", "/" | "/index.html") => respond(&mut w, "200 OK", "text/html; charset=utf-8", INDEX.as_bytes(), ""),
@@ -126,7 +163,7 @@ pub fn handle_http(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> 
         ("GET", "/sw.js") => respond(&mut w, "200 OK", "text/javascript; charset=utf-8", SW.as_bytes(), ""),
         ("GET", "/info") => {
             let info = server::public_info(&state);
-            respond(&mut w, "200 OK", "application/json", info.as_bytes(), "Access-Control-Allow-Origin: *\r\n")
+            respond(&mut w, "200 OK", "application/json", info.as_bytes(), "")
         }
         ("GET", "/icon.svg") => respond(&mut w, "200 OK", "image/svg+xml", ICON.as_bytes(), ""),
         ("GET", p) if p.starts_with("/files/") => {
@@ -140,7 +177,7 @@ pub fn handle_http(state: Arc<Mutex<State>>, stream: TcpStream, guest: bool) -> 
                     let safe: String = name.chars().filter(|c| *c != '"' && !c.is_control()).collect();
                     write!(
                         w,
-                        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {size}\r\nContent-Disposition: inline; filename=\"{safe}\"\r\nCache-Control: private, max-age=86400\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {size}\r\nContent-Disposition: inline; filename=\"{safe}\"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: private, max-age=86400\r\nConnection: close\r\n\r\n",
                         content_type(&name)
                     )?;
                     io::copy(&mut f, &mut w)?;
@@ -261,6 +298,7 @@ fn websocket(state: Arc<Mutex<State>>, stream: TcpStream, mut reader: BufReader<
     sha.update(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes());
     let accept = base64::engine::general_purpose::STANDARD.encode(sha.digest().bytes());
     let mut w = stream.try_clone()?;
+    stream.set_write_timeout(Some(server::STUCK))?;
     write!(
         w,
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
@@ -341,4 +379,30 @@ fn websocket(state: Arc<Mutex<State>>, stream: TcpStream, mut reader: BufReader<
     })();
     server::leave(&state, id);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_hearths_own_page_may_talk_to_a_server() {
+        let may = |origin: &str, host: &str| own_page(&HashMap::from([("origin".to_string(), origin.to_string()), ("host".to_string(), host.to_string())]), "chat.example.org:7777");
+        for h in ["127.0.0.1:7777", "localhost:7777", "192.168.0.50:7777", "MyBox:7777", "mybox.tail1234.ts.net", "[fd7a:115c:a1e0::1]:7777", "chat.example.org:7777"] {
+            assert!(may(&format!("http://{h}"), h), "{h}");
+        }
+        assert!(own_page(&HashMap::new(), ""), "not a browser");
+        assert!(!may("https://evil.example", "127.0.0.1:7777"), "another website");
+        assert!(!may("http://evil.example:7777", "evil.example:7777"), "a website's name pointed here");
+        assert!(!may("http://127.0.0.1:8080", "127.0.0.1:7777"), "another program's page");
+        assert!(!may("null", "127.0.0.1:7777") && !may("", ""));
+    }
+
+    #[test]
+    fn odd_addresses_are_read_without_trouble() {
+        assert_eq!(percent_decode("a%20b+c%C3%A9"), "a b cé");
+        for s in ["%é%€", "%", "%4", "%zz", "é%4", "%%%"] {
+            percent_decode(s);
+        }
+    }
 }

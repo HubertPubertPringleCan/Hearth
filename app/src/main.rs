@@ -16,6 +16,7 @@ mod hosting;
 mod media;
 mod mesh;
 mod natpmp;
+mod netcheck;
 mod opus;
 mod pictures;
 mod proto;
@@ -48,6 +49,10 @@ fn usage() {
          \x20   --access WHERE             who can reach it: private (default), home or internet\n\
          hearth --invite [--data DIR] [--admin] [--hours N] [--label NAME]\n\
          \x20                              make a code at a running server\n\
+         hearth --check-join CODE       find out why a server can't be reached (or an address)\n\
+         hearth --check-host [--port N] [--data DIR] [--outside] [--address IP]\n\
+         \x20                              can friends reach this computer without Tailscale?\n\
+         \x20                              --outside: also test it with a phone on mobile data\n\
          hearth --connect HOST:PORT     open the app and join that server\n\
          hearth --screenshot FILE.png   save a picture of the window and exit",
         env!("CARGO_PKG_VERSION"),
@@ -308,9 +313,20 @@ fn main() {
         }
         return;
     }
+    let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(text) = after("--check-join") {
+        netcheck::join_in_terminal(&text);
+        return;
+    }
+    if args.iter().any(|a| a == "--check-host") {
+        let dir = after("--data").map(PathBuf::from).unwrap_or_else(server::default_data_dir);
+        let cfg: Option<server::ServerConfig> = std::fs::read(dir.join("server.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let port = after("--port").and_then(|p| p.parse().ok()).or(cfg.map(|c| c.port)).unwrap_or(proto::DEFAULT_PORT);
+        let ok = netcheck::host_in_terminal(port, &dir, args.iter().any(|a| a == "--outside"), after("--address"));
+        std::process::exit(if ok { 0 } else { 1 });
+    }
     // For hosts without a screen: a code for someone new, from the server running here.
     if args.iter().any(|a| a == "--invite") {
-        let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
         let data = after("--data").map(PathBuf::from).unwrap_or_else(server::default_data_dir);
         let hours = after("--hours").and_then(|h| h.parse().ok()).unwrap_or(24);
         match hosting::code_for(&data, args.iter().any(|a| a == "--admin"), hours, &after("--label").unwrap_or_default()) {

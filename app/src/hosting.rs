@@ -444,6 +444,34 @@ pub fn autostart_enabled(cfg: &ServerConfig) -> bool {
     service_installed(cfg) || autostart_file(cfg).map_or(false, |p| p.exists())
 }
 
+/// A server's box: of your files it only sees its own folder and Hearth's network, and it can't
+/// change the system or use up all the memory. So even a mistake in it that let someone in wouldn't
+/// reach the rest of the computer.
+fn box_settings(cfg: &ServerConfig, program: &Path) -> Vec<String> {
+    let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('%', "%%").replace(':', "\\:").replace('"', "\\\""));
+    let mut l: Vec<String> = ["NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "MemoryMax=2G", "TasksMax=2000"]
+        .map(String::from)
+        .into();
+    l.push(format!("BindPaths={}", q(&cfg.data_dir)));
+    let net = crate::mesh::dir();
+    if net.exists() {
+        l.push(format!("BindPaths={}", q(&net)));
+    }
+    l.push(format!("BindReadOnlyPaths={}", q(program.parent().unwrap_or(program))));
+    l
+}
+
+/// Whether servers can run in that box here: not every system allows it.
+fn box_works(settings: &[String], program: &Path) -> bool {
+    let mut c = Command::new("systemd-run");
+    c.args(["--user", "--wait", "--collect", "-q"]);
+    for s in settings {
+        c.arg("-p").arg(s);
+    }
+    c.arg(program).arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.status().is_ok_and(|s| s.success())
+}
+
 /// Start a host automatically when the computer starts (or, without systemd, when you log in).
 /// Turning it on doesn't restart a server that's already running.
 pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
@@ -464,9 +492,15 @@ pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
         write_config(cfg)?;
         let program = refresh_server_program()?;
         let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('%', "%%").replace('"', "\\\""));
+        let mut settings = box_settings(cfg, &program);
+        if !box_works(&settings, &program) {
+            crate::settings::log_line("hosting: this system can't lock a server in, so it runs without that");
+            settings.clear();
+        }
+        let locked: String = settings.iter().map(|l| format!("{l}\n")).collect();
         let text = format!(
             "[Unit]\nDescription=Hearth server: {name}\nAfter=network-online.target\nWants=network-online.target\n\n\
-             [Service]\nExecStart={prog} --server --data {data}\nRestart=on-failure\nRestartSec=5\n\n\
+             [Service]\nExecStart={prog} --server --data {data}\nRestart=on-failure\nRestartSec=5\n{locked}\n\
              [Install]\nWantedBy=default.target\n",
             name = cfg.name.replace(['\n', '%'], " "),
             prog = q(&program),
@@ -502,7 +536,9 @@ pub fn upkeep_autostart(hosted: &[ServerConfig], first_time: bool) {
     let mut any = false;
     for cfg in hosted {
         let legacy = autostart_file(cfg).map_or(false, |p| p.exists());
-        if first_time || (legacy && have_systemd()) {
+        // Made before servers got their box: it counts from the server's next start.
+        let open = service_installed(cfg) && unit_file(cfg).and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| !t.contains("ProtectHome="));
+        if first_time || open || (legacy && have_systemd()) {
             if let Err(e) = set_autostart(true, cfg) {
                 crate::settings::log_line(&format!("hosting: couldn't set \"{}\" to start with the computer: {e}", cfg.name));
             }

@@ -331,8 +331,11 @@ fn waiting_for_an_admins_yes() {
         g.say(&C2S::Send { channel: 1, text: "let me in".into(), emojis: vec![], sticker: None });
         let list = ann.guests();
         let d = list.people.iter().flat_map(|p| &p.devices).find(|d| d.waiting).unwrap().clone();
-        assert_eq!(d.key, door::hex(&id.public()));
+        assert_eq!((d.key.clone(), d.code.as_str()), (door::hex(&id.public()), "someone"));
         assert!(!ann.settle().iter().any(|m| matches!(m, S2C::Message { .. } | S2C::MemberJoined { .. })));
+        // An admin who comes later hears of it too.
+        let mut again = s.join(&s.device("ann"), &key, None, ANN).unwrap();
+        assert!(again.settle().iter().any(|m| matches!(m, S2C::Notice { text } if text.contains("waiting"))));
         ann.say(&C2S::Approve { key: d.key, yes });
         let first = g.until(|m| match m {
             S2C::Waiting => None,
