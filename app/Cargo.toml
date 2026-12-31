@@ -1,6 +1,6 @@
 [package]
 name = "hearth"
-version = "1.0.8"
+version = "1.0.9"
 edition = "2021"
 description = "Hearth: a lightweight self-hosted chat, voice and screen-sharing app"
 
@@ -32,6 +32,8 @@ tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "ti
 # Drag and drop on Wayland (already used by the clipboard; loads libwayland at run time).
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-client = "0.31"
+# Reading more than text from the clipboard on Wayland (what egui's clipboard already uses).
+wl-clipboard-rs = "0.9"
 
 [profile.release]
 opt-level = 3

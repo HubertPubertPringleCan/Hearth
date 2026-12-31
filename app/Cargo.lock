@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "hearth"
-version = "1.0.8"
+version = "1.0.9"
 dependencies = [
  "ashpd",
  "base64 0.23.1",
@@ -1309,6 +1309,7 @@ dependencies = [
  "tokio",
  "wayland-backend",
  "wayland-client",
+ "wl-clipboard-rs",
 ]
 
 [[package]]

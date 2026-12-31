@@ -331,6 +331,8 @@ pub struct HearthApp {
     image_viewer: Option<u64>,
     share: Option<ShareHandle>,
     show_golive: bool,
+    /// Something came of the last Ctrl+V.
+    paste_seen: bool,
     /// The invite code last shown for each server, to show again until it's used.
     invite_codes: HashMap<String, (String, u64)>,
     draft: Quality,
@@ -575,6 +577,7 @@ impl HearthApp {
             image_viewer: None,
             share: None,
             show_golive: false,
+            paste_seen: false,
             invite_codes: HashMap::new(),
             show_test_stream: std::env::var_os("HEARTH_TEST_STREAM_WINDOW").is_some(),
             clip_grab: None,
@@ -1015,29 +1018,7 @@ impl HearthApp {
                 }
             }
         }
-        // Dropped files go into the message box of the chat on screen (X11 reports them through
-        // the window, Wayland through Hearth's own listener).
-        let mut dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect()
-        });
-        dropped.extend(crate::dnd::take_dropped());
-        if !dropped.is_empty() {
-            let ch = self.client.as_ref().map(|c| match self.view {
-                MainView::Call(id) => id,
-                _ => c.shared.lock().unwrap().current_channel,
-            });
-            match ch {
-                Some(ch) => {
-                    if !matches!(self.view, MainView::Text | MainView::Call(_)) {
-                        self.view = MainView::Text;
-                    }
-                    for f in dropped {
-                        self.add_draft(ctx, ch, f, false);
-                    }
-                }
-                None => self.toast("Join a server first, then drop pictures or files on a chat."),
-            }
-        }
+        self.dropped_upkeep(ctx);
         let test_state = self.audio_test.as_ref().map(|t| {
             let err = t.error.lock().unwrap().clone();
             (err, t.kind == crate::audio::TestKind::Speakers && t.started.elapsed() > Duration::from_secs(2))
