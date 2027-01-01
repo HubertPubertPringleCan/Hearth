@@ -21,6 +21,7 @@ mod profile;
 mod server;
 mod session;
 mod shaders;
+mod skins;
 mod setup;
 mod soundboard;
 mod strip;
@@ -45,6 +46,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+pub use skins::DEFAULT as SKIN_DEFAULT;
 pub use theme::*;
 
 pub const C_LIVE: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
@@ -78,8 +80,8 @@ pub fn name_color(name: &str) -> Color32 {
     hash_color(name)
 }
 
-pub fn setup_style(ctx: &egui::Context) {
-    emoji::install_fonts(ctx);
+pub fn setup_style(ctx: &egui::Context, mono: bool) {
+    emoji::install_fonts(ctx, mono);
     theme::set_visuals(ctx);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
@@ -123,7 +125,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let p = ui.painter();
     let bg = if resp.hovered() { c_accent() } else { c_card() };
-    p.rect_filled(rect, CornerRadius::same((size * 0.3) as u8), bg);
+    p.rect(rect, corner((size * 0.3) as u8), bg, edge(), egui::StrokeKind::Inside);
     let c = rect.center();
     let s = size * 0.32;
     let flame = |scale: f32, color: Color32| {
@@ -148,7 +150,7 @@ pub fn pill(ui: &mut Ui, text: &str, fill: Color32) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(10.5), color);
     let size = galley.size() + vec2(10.0, 4.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().rect_filled(rect, corner(4), fill);
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
     resp
 }
@@ -181,7 +183,7 @@ const CAMERA: u32 = 1 << 31;
 pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.into()).color(c_on_accent()).strong())
         .fill(c_accent())
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(corner(6))
 }
 
 pub fn colored_button(text: impl Into<String>, fill: Color32) -> egui::Button<'static> {
@@ -193,7 +195,9 @@ pub fn section_label(ui: &mut Ui, text: &str) {
 }
 
 pub fn card_frame() -> Frame {
-    Frame::new().fill(c_card()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(20))
+    // (A shadow would show through a see-through card.)
+    let fill = if theme().shadow == egui::Shadow::NONE { over(c_card()) } else { c_card() };
+    Frame::new().fill(fill).stroke(edge()).shadow(theme().shadow).corner_radius(corner(12)).inner_margin(Margin::same(20 - theme().edge.round() as i8))
 }
 
 /// Decode a profile picture (base64 PNG).
@@ -497,7 +501,7 @@ pub fn qr_code(ui: &mut Ui, text: &str, size: f32) {
     let cell = size / (n as f32 + quiet * 2.0);
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(6), Color32::WHITE);
+    p.rect_filled(rect, corner(6), Color32::WHITE);
     for y in 0..n {
         for x in 0..n {
             if colors[y * n + x] == qrcode::Color::Dark {
@@ -510,9 +514,14 @@ pub fn qr_code(ui: &mut Ui, text: &str, size: f32) {
 
 impl HearthApp {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>, connect: Option<String>) -> Self {
-        setup_style(&cc.egui_ctx);
         let mut settings = Settings::load();
         settings.open_account();
+        // Test hook: another skin for a picture.
+        if let Some(s) = std::env::var("HEARTH_TEST_SKIN").ok().filter(|_| screenshot.is_some()) {
+            settings.app_skin = s;
+        }
+        skins::theme_of(&settings).set_skin();
+        setup_style(&cc.egui_ctx, skins::skin(&settings.app_skin).mono);
         let _ = media::capabilities(); // start checking encoders in the background
         std::thread::spawn(drafts::clear_old_pastes);
         std::thread::spawn(media::clear_old_unpacked);
@@ -1486,7 +1495,7 @@ impl HearthApp {
                     Frame::new()
                         .fill(c_card())
                         .stroke(Stroke::new(1.0, c_accent_dark()))
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(corner(8))
                         .inner_margin(Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             ui.set_max_width(380.0);
@@ -1609,10 +1618,18 @@ impl eframe::App for HearthApp {
             }
         }
 
-        Theme::from_look(&self.server_look()).apply(&ctx);
+        let look = self.server_look();
+        Theme::from_look(&look).apply(&ctx);
         let status = self.client.as_ref().map(|c| c.status());
         let full = self.theater && self.view == MainView::Stage && self.page.is_none();
         let setting_up = status.is_none() && (self.setup_is_page() || self.setup_undecided);
+        // Behind everything. Nothing moves, and nothing shines through, behind a stream.
+        let all = ui.max_rect();
+        if theme().over_background && !(self.page.is_none() && self.view == MainView::Stage && status.is_some()) {
+            self.paint_look(ui, all, &look, 0.0);
+        } else {
+            ui.painter().rect_filled(all, CornerRadius::ZERO, c_main());
+        }
         if !full {
             self.update_bar(ui);
         }
@@ -1620,14 +1637,14 @@ impl eframe::App for HearthApp {
             egui::Panel::left("rail")
                 .exact_size(72.0)
                 .resizable(false)
-                .frame(Frame::new().fill(c_rail()).inner_margin(Margin::symmetric(0, 10)))
+                .frame(Frame::new().fill(over(c_rail())).inner_margin(Margin::symmetric(0, 10)))
                 .show(ui, |ui| self.rail(ui));
             self.call_bar(ui);
         }
         match status {
             _ if self.page.is_some() && !setting_up => self.page_view(ui),
             None => {
-                egui::CentralPanel::default().frame(Frame::new().fill(c_main())).show(ui, |ui| {
+                egui::CentralPanel::default().frame(Frame::new().fill(c_main_bg())).show(ui, |ui| {
                     if self.setup_is_page() {
                         self.setup_page(ui)
                     } else if self.setup_undecided {

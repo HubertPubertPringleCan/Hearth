@@ -51,7 +51,7 @@ fn small(ui: &mut Ui, text: impl Into<String>) {
 
 fn look_of(l: Level) -> (&'static str, Color32) {
     match l {
-        Level::Good => ("✔", C_GREEN),
+        Level::Good => ("✔", c_green()),
         Level::Note => ("•", c_muted()),
         Level::Warn => ("⚠", c_accent()),
         Level::Bad => ("✖", C_LIVE),
@@ -80,7 +80,7 @@ fn show_step(ui: &mut Ui, s: &Step, copied: &mut bool) {
             }
             if let Some(fix) = &s.fix {
                 ui.add_space(2.0);
-                Frame::new().fill(c_input()).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
+                Frame::new().fill(c_input()).corner_radius(corner(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(fix).monospace().size(11.5)).wrap());
                     if ui.small_button("Copy command").clicked() {
                         ui.ctx().copy_text(fix.clone());
@@ -92,7 +92,7 @@ fn show_step(ui: &mut Ui, s: &Step, copied: &mut bool) {
     };
     if s.last {
         ui.add_space(4.0);
-        Frame::new().fill(c_main()).stroke(Stroke::new(1.5, color)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().fill(c_main()).stroke(Stroke::new(1.5, color)).corner_radius(corner(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             body(ui);
         });

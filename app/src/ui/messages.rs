@@ -22,8 +22,8 @@ pub(super) struct FriendBox {
 pub(super) fn link_words(c: &Chat) -> (String, Color32) {
     let ms = c.ping.map(|p| format!(" · {p} ms")).unwrap_or_default();
     match c.link {
-        Link::Direct => (format!("Connected directly{ms}"), C_GREEN),
-        Link::Relayed => (format!("Connected through a server you share{ms}"), C_GREEN),
+        Link::Direct => (format!("Connected directly{ms}"), c_green()),
+        Link::Relayed => (format!("Connected through a server you share{ms}"), c_green()),
         Link::Away => ("Not reachable right now".into(), c_muted()),
     }
 }
@@ -32,12 +32,12 @@ pub(super) fn link_words(c: &Chat) -> (String, Color32) {
 fn chat_row(app: &mut HearthApp, ui: &mut Ui, c: &Chat, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
     let fill = if selected { c_hover() } else if resp.hovered() { c_card() } else { Color32::TRANSPARENT };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    ui.painter().rect_filled(rect, corner(8), fill);
     let av = Rect::from_min_size(rect.min + vec2(8.0, 7.0), vec2(36.0, 36.0));
     app.paint_avatar(ui, av, &c.profile, 0.0);
     let dot = av.right_bottom() - vec2(5.0, 5.0);
     ui.painter().circle_filled(dot, 6.5, if selected { c_hover() } else { c_side() });
-    ui.painter().circle_filled(dot, 4.5, if c.link == Link::Away { c_muted().gamma_multiply(0.6) } else { C_GREEN });
+    ui.painter().circle_filled(dot, 4.5, if c.link == Link::Away { c_muted().gamma_multiply(0.6) } else { c_green() });
     let room = rect.width() - 60.0 - if c.unread > 0 { 30.0 } else { 0.0 };
     let line = |text: &str, size: f32, color: Color32| {
         let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), people(size), color);
@@ -78,7 +78,7 @@ impl HearthApp {
     }
 
     pub(super) fn messages_page(&mut self, ui: &mut Ui) {
-        egui::CentralPanel::default().frame(Frame::new().fill(c_main())).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(c_main_bg())).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(28.0);
@@ -173,7 +173,7 @@ impl HearthApp {
             }
             match &*self.friend.result.lock().unwrap() {
                 Some(Ok(t)) => {
-                    ui.label(RichText::new(format!("✔ {t}")).color(C_GREEN));
+                    ui.label(RichText::new(format!("✔ {t}")).color(c_green()));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
@@ -333,7 +333,7 @@ impl HearthApp {
         ctx.request_repaint_after(Duration::from_millis(500));
         let (mut answer, mut no) = (false, false);
         egui::Area::new(egui::Id::unique("ringing")).order(egui::Order::Tooltip).anchor(Align2::CENTER_TOP, vec2(0.0, 18.0)).show(ctx, |ui| {
-            Frame::new().fill(c_card()).stroke(Stroke::new(1.5, C_GREEN)).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
+            Frame::new().fill(c_card()).stroke(Stroke::new(1.5, c_green())).corner_radius(corner(14)).inner_margin(Margin::same(14)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     self.avatar(ui, &c.profile, 40.0, 0.6);
                     ui.label(person_text(format!("{} is calling", c.profile.name), 16.0).strong());

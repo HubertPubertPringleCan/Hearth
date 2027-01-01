@@ -17,7 +17,7 @@ impl HearthApp {
             let on = matches!(self.page, Some(profile::Page::Messages)) || (self.page.is_none() && self.open_dm().is_some());
             let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
             let fill = if on { c_accent() } else if resp.hovered() { c_hover() } else { c_card() };
-            ui.painter().rect_filled(rect, CornerRadius::same(if on || resp.hovered() { 14 } else { 24 }), fill);
+            ui.painter().rect_filled(rect, corner(if on || resp.hovered() { 14 } else { 24 }), fill);
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "💬", FontId::proportional(20.0), if on { c_on_accent() } else { c_text() });
             let unread = self.dm_unread();
             if unread > 0 {
@@ -28,7 +28,7 @@ impl HearthApp {
             }
             ui.add_space(6.0);
             let (r, _) = ui.allocate_exact_size(vec2(32.0, 2.0), Sense::hover());
-            ui.painter().rect_filled(r, CornerRadius::same(1), c_input());
+            ui.painter().rect_filled(r, corner(1), c_input());
             ui.add_space(6.0);
             let current = self.client.as_ref().map(|c| c.addr.clone());
             let call_addr = self.call_addr();
@@ -42,14 +42,14 @@ impl HearthApp {
                     Some(d) => d.icon.clone(),
                     None => s.icon.clone(),
                 };
-                self.server_icon(ui, rect, radius as f32, icon.as_deref(), &s.label, fill);
+                self.server_icon(ui, rect, radius as f32 * theme().round, icon.as_deref(), &s.label, fill);
                 let (unread, connected) = self.server_state(&s.addr);
                 if !selected && unread > 0 {
                     messages::badge(ui, rect.right_top() + vec2(-6.0, 8.0), unread);
                 }
                 if selected {
                     let bar = Rect::from_min_size(rect.left_top() + vec2(-12.0, 8.0), vec2(4.0, 32.0));
-                    ui.painter().rect_filled(bar, CornerRadius::same(2), Color32::WHITE);
+                    ui.painter().rect_filled(bar, corner(2), c_text());
                 }
                 let in_call = call_addr.as_deref() == Some(s.addr.as_str());
                 if in_call {
@@ -72,21 +72,21 @@ impl HearthApp {
                 ui.add_space(6.0);
             }
             let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-            let fill = if resp.hovered() { C_GREEN } else { c_card() };
-            ui.painter().rect_filled(rect, CornerRadius::same(if resp.hovered() { 14 } else { 24 }), fill);
+            let fill = if resp.hovered() { c_green() } else { c_card() };
+            ui.painter().rect_filled(rect, corner(if resp.hovered() { 14 } else { 24 }), fill);
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
                 "+",
                 FontId::proportional(24.0),
-                if resp.hovered() { Color32::WHITE } else { C_GREEN },
+                if resp.hovered() { Color32::WHITE } else { c_green() },
             );
             if resp.on_hover_text("Host or join another server").clicked() {
                 self.page = None;
                 self.go_elsewhere();
             }
         });
-        // You, at the very bottom.
+        // You, at the very bottom, and how Hearth looks.
         if ui.available_height() > 60.0 {
             ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
                 let p = self.settings.profile.clone();
@@ -96,6 +96,9 @@ impl HearthApp {
                 }
                 if r.on_hover_text(format!("{}\nYour profile", p.name)).clicked() {
                     self.open_profile();
+                }
+                if ui.available_height() > 44.0 {
+                    self.skin_button(ui);
                 }
             });
         }
@@ -114,6 +117,7 @@ impl HearthApp {
         let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             ui.add_space(30.0);
+            skins::glow(ui);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("Hearth").size(40.0).strong().color(c_text()));
                 self.version_row(ui);
@@ -162,7 +166,8 @@ impl HearthApp {
                 }
                 if two_columns {
                     ui.allocate_ui_with_layout(vec2(card_w, 10.0), Layout::top_down(Align::Min), |ui| self.host_card(ui, &ctx, card_w));
-                    ui.add_space(24.0);
+                    // (The usual space between things comes on top.)
+                    ui.add_space(24.0 - ui.spacing().item_spacing.x);
                     ui.allocate_ui_with_layout(vec2(card_w, 10.0), Layout::top_down(Align::Min), |ui| self.join_card(ui, &ctx, card_w));
                 } else {
                     ui.vertical(|ui| {
@@ -193,14 +198,14 @@ impl HearthApp {
 
     /// The loud "you're offline" panel: a red warning sign, what it means, and what to do.
     fn offline_banner(&mut self, ui: &mut Ui, ctx: &egui::Context, w: f32) {
-        let red_text = Color32::from_rgb(0xff, 0x9a, 0x9c);
+        let red_text = readable(Color32::from_rgb(0xff, 0x9a, 0x9c), c_warn_bg(), 4.5);
         let tail_on = self.mesh.lock().unwrap().as_ref().map_or(false, |m| m.connected())
             || self.tailnet.lock().unwrap().as_ref().map_or(false, |t| t.connected());
         let checking = self.online_checking.load(std::sync::atomic::Ordering::Relaxed);
         Frame::new()
-            .fill(Color32::from_rgb(0x3b, 0x17, 0x1a))
+            .fill(c_warn_bg())
             .stroke(Stroke::new(1.5, C_LIVE))
-            .corner_radius(CornerRadius::same(12))
+            .corner_radius(corner(12))
             .inner_margin(Margin::same(18))
             .show(ui, |ui| {
                 ui.set_width(w - 36.0);
@@ -299,7 +304,7 @@ impl HearthApp {
             return;
         }
         ui.add_space(6.0);
-        Frame::new().fill(Color32::from_rgb(0x33, 0x2a, 0x1e)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+        Frame::new().fill(c_note_bg()).corner_radius(corner(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new("Still running, but not in your list").strong().color(c_accent()));
             ui.label(RichText::new("These keep their port busy. Stop them to free the port, or add them back.").size(11.5).color(c_muted()));
@@ -416,20 +421,20 @@ impl HearthApp {
     fn host_row(&mut self, ui: &mut Ui, ctx: &egui::Context, i: usize, cfg: &ServerConfig, status: Option<ServerStatus>) {
         let tail = self.tailnet.lock().unwrap().clone().filter(|t| t.connected());
         let secure_url = self.serve_urls.lock().unwrap().get(&cfg.port).cloned();
-        Frame::new().fill(c_main()).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().fill(c_main()).corner_radius(corner(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&cfg.name).strong().size(16.0));
                 ui.label(RichText::new(format!("port {}", cfg.port)).color(c_muted()).size(12.0));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (text, color) = if status.is_some() { ("Running", C_GREEN) } else { ("Stopped", c_muted()) };
+                    let (text, color) = if status.is_some() { ("Running", c_green()) } else { ("Stopped", c_muted()) };
                     ui.label(RichText::new(text).color(color).strong());
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, color);
                 });
             });
             let (lock, lock_color) = match cfg.access {
-                crate::server::Access::PrivateNetwork => ("🔒", C_GREEN),
+                crate::server::Access::PrivateNetwork => ("🔒", c_green()),
                 crate::server::Access::HomeNetwork => ("🏠", c_accent()),
                 crate::server::Access::Internet => ("🌐", c_accent()),
             };
@@ -495,7 +500,7 @@ impl HearthApp {
                 }
             }
             if let (Some(st), true) = (&status, self.show_qr == Some(i)) {
-                Frame::new().fill(c_card()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                Frame::new().fill(c_card()).corner_radius(corner(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                     ui.label(RichText::new("Check that other people can reach this server").strong());
                     ui.horizontal_top(|ui| {
                         if let Some(t) = &tail {
@@ -688,8 +693,9 @@ impl HearthApp {
                         .on_hover_text("Only installs versions signed by Hearth's maker. If the server doesn't start with a new one, the old one is put back.")
                         .on_disabled_hover_text("Only for servers that start with the computer");
                 });
-                if let Some(v) = self.host_status.get(idx).and_then(|s| s.as_ref()).map(|s| s.version.as_str()).filter(|v| !v.is_empty()) {
-                    ui.label(RichText::new(format!("    It runs Hearth {v}. New versions go in when nobody is in a call.")).size(11.0).color(c_muted()));
+                if let Some(s) = self.host_status.get(idx).and_then(|s| s.as_ref()).filter(|s| !s.version.is_empty()) {
+                    let locked = if s.locked { "Locked in: it can't see this computer's other files." } else { "Not locked in: it could see your other files." };
+                    ui.label(RichText::new(format!("    It runs Hearth {}. New versions go in when nobody is in a call.\n    {locked}", s.version)).size(11.0).color(c_muted()));
                 }
                 ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(c_muted()));
                 let clash = self.settings.hosted.iter().enumerate().any(|(i, h)| i != idx && h.port == cfg.port);
@@ -810,7 +816,7 @@ impl HearthApp {
             if let Some(p) = &self.probe {
                 match p.lock().unwrap().as_ref() {
                     Some(Ok(m)) => {
-                        ui.label(RichText::new(format!("✔ {m}")).color(C_GREEN).size(12.5));
+                        ui.label(RichText::new(format!("✔ {m}")).color(c_green()).size(12.5));
                     }
                     Some(Err(e)) => {
                         ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
@@ -824,7 +830,7 @@ impl HearthApp {
             }
             let code = self.join_code.trim();
             if let Some(inv) = crate::mesh::decode_invite(if code.is_empty() { &self.join_addr } else { code }) {
-                ui.label(RichText::new(format!("🔗 Server code for \"{}\": Join sets everything up, no sign-in needed.", inv.n)).color(C_GREEN).size(12.5));
+                ui.label(RichText::new(format!("🔗 Server code for \"{}\": Join sets everything up, no sign-in needed.", inv.n)).color(c_green()).size(12.5));
             } else if !code.is_empty() {
                 ui.label(RichText::new("✖ That isn't a Hearth server code. Copy the whole code your friend sent.").color(C_LIVE).size(12.5));
             }
@@ -876,7 +882,7 @@ impl HearthApp {
 
     pub(super) fn connection_screen(&mut self, ui: &mut Ui, status: ConnStatus) {
         let ctx = ui.ctx().clone();
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(c_main_bg()).inner_margin(Margin::same(8))).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.3);
                 match status {

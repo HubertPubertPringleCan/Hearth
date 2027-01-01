@@ -228,7 +228,7 @@ impl HearthApp {
 
     fn camera_preview(&mut self, ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, WIDTH * 9.0 / 16.0), Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(0x11, 0x12, 0x15));
+        ui.painter().rect_filled(rect, corner(10), Color32::from_rgb(0x11, 0x12, 0x15));
         let say = |text: &str, color| {
             let g = ui.painter().layout(text.to_string(), FontId::proportional(13.0), color, rect.width() - 40.0);
             ui.painter().galley(rect.center() - g.size() / 2.0, g, color);
@@ -243,7 +243,7 @@ impl HearthApp {
         }
         if self.cam.on {
             let tag = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(118.0, 20.0));
-            ui.painter().rect_filled(tag, CornerRadius::same(5), C_LIVE);
+            ui.painter().rect_filled(tag, corner(5), C_LIVE);
             ui.painter().text(tag.center(), Align2::CENTER_CENTER, "The call sees this", FontId::proportional(11.5), Color32::WHITE);
         }
         let face = self.cam.camera.as_ref().map(|c| {
@@ -370,7 +370,7 @@ impl HearthApp {
             ui.horizontal(|ui| {
                 let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
                 if resp.hovered() {
-                    ui.painter().rect_filled(r, CornerRadius::same(6), c_hover());
+                    ui.painter().rect_filled(r, corner(6), c_hover());
                 }
                 match p.what.strip_prefix("pic:") {
                     Some(id) => self.paint_pic(ui, r.shrink(2.0), id),

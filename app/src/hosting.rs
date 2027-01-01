@@ -401,15 +401,17 @@ fn have_systemd() -> bool {
     *OK.get_or_init(|| !in_sandbox() && Path::new("/run/systemd/system").exists() && systemctl(&["--version"]).is_ok())
 }
 
-/// The copy of Hearth that background servers run.
+/// The copy of Hearth that background servers run: the plain program, because an AppImage can't
+/// unpack itself in a server's box. (Up to 1.0.10 it was the AppImage, one folder up. Those
+/// versions still write there, which does no harm.)
 pub fn server_program() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("hearth").join("bin").join("hearth")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("hearth").join("bin").join("server").join("hearth")
 }
 
 /// Put this Hearth where background servers run it, unless an identical copy is there already.
 /// The copy is written beside and renamed into place, so a server running the old one is fine.
 pub fn refresh_server_program() -> Result<PathBuf, String> {
-    let src = exe()?;
+    let src = std::env::current_exe().map_err(|e| e.to_string())?;
     let dst = server_program();
     let same = match (std::fs::metadata(&src), std::fs::metadata(&dst)) {
         (Ok(a), Ok(b)) => a.len() == b.len() && std::fs::read(&src).ok() == std::fs::read(&dst).ok(),
@@ -450,7 +452,7 @@ fn ensure_linger() {
     }
 }
 
-fn service_installed(cfg: &ServerConfig) -> bool {
+pub fn service_installed(cfg: &ServerConfig) -> bool {
     have_systemd() && unit_file(cfg).map_or(false, |p| p.exists())
 }
 
@@ -466,6 +468,14 @@ fn box_settings(cfg: &ServerConfig, program: &Path) -> Vec<String> {
     let mut l: Vec<String> = ["NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "MemoryMax=2G", "TasksMax=2000"]
         .map(String::from)
         .into();
+    // Other drives, except the one the server is on.
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    for d in ["/mnt", "/media", "/run/media", "/srv"] {
+        if !real(&cfg.data_dir).starts_with(real(Path::new(d))) {
+            l.push(format!("InaccessiblePaths=-{d}"));
+        }
+    }
+    l.push("Environment=HEARTH_LOCKED=1".into());
     l.push(format!("BindPaths={}", q(&cfg.data_dir)));
     let net = crate::mesh::dir();
     if net.exists() {
@@ -484,6 +494,57 @@ fn box_works(settings: &[String], program: &Path) -> bool {
     }
     c.arg(program).arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     c.status().is_ok_and(|s| s.success())
+}
+
+/// Left in a service file when the server didn't start in its box, so it isn't tried over and over.
+const NO_BOX: &str = "# It didn't start locked in.";
+
+/// Write a server's service file. Returns whether it changed.
+fn write_unit(cfg: &ServerConfig, program: &Path, boxed: bool) -> Result<bool, String> {
+    let file = unit_file(cfg).ok_or("No settings folder")?;
+    let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('%', "%%").replace('"', "\\\""));
+    let mut settings = if boxed { box_settings(cfg, program) } else { vec![NO_BOX.into()] };
+    if boxed && !box_works(&settings, program) {
+        settings.clear();
+    }
+    let locked: String = settings.iter().map(|l| format!("{l}\n")).collect();
+    let text = format!(
+        "[Unit]\nDescription=Hearth server: {name}\nAfter=network-online.target\nWants=network-online.target\n\n\
+         [Service]\nExecStart={prog} --server --data {data}\nRestart=on-failure\nRestartSec=5\n{locked}\n\
+         [Install]\nWantedBy=default.target\n",
+        name = cfg.name.replace(['\n', '%'], " "),
+        prog = q(program),
+        data = q(&cfg.data_dir),
+    );
+    if std::fs::read_to_string(&file).ok().as_ref() == Some(&text) {
+        return Ok(false);
+    }
+    if settings.is_empty() {
+        crate::settings::log_line("hosting: this system can't lock a server in, so it runs without that");
+    }
+    std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&file, text).map_err(|e| format!("Couldn't save {}: {e}", file.display()))?;
+    systemctl(&["daemon-reload"])?;
+    Ok(true)
+}
+
+/// Bring the service file of a server up to what this version writes. It counts from the
+/// server's next start.
+pub fn refresh_unit(cfg: &ServerConfig) -> Result<(), String> {
+    let old = unit_file(cfg).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    write_unit(cfg, &server_program(), !old.contains(NO_BOX)).map(|_| ())
+}
+
+/// Let a server run without its box: it doesn't start in it.
+pub fn give_up_box(cfg: &ServerConfig) {
+    if let Err(e) = write_unit(cfg, &server_program(), false) {
+        crate::settings::log_line(&format!("hosting: {e}"));
+    }
+}
+
+/// Whether a server's service file puts it in its box.
+pub fn boxed(cfg: &ServerConfig) -> bool {
+    unit_file(cfg).and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| t.contains("HEARTH_LOCKED=1"))
 }
 
 /// Start a host automatically when the computer starts (or, without systemd, when you log in).
@@ -506,24 +567,7 @@ pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
         }
         write_config(cfg)?;
         let program = refresh_server_program()?;
-        let q = |p: &Path| format!("\"{}\"", p.display().to_string().replace('%', "%%").replace('"', "\\\""));
-        let mut settings = box_settings(cfg, &program);
-        if !box_works(&settings, &program) {
-            crate::settings::log_line("hosting: this system can't lock a server in, so it runs without that");
-            settings.clear();
-        }
-        let locked: String = settings.iter().map(|l| format!("{l}\n")).collect();
-        let text = format!(
-            "[Unit]\nDescription=Hearth server: {name}\nAfter=network-online.target\nWants=network-online.target\n\n\
-             [Service]\nExecStart={prog} --server --data {data}\nRestart=on-failure\nRestartSec=5\n{locked}\n\
-             [Install]\nWantedBy=default.target\n",
-            name = cfg.name.replace(['\n', '%'], " "),
-            prog = q(&program),
-            data = q(&cfg.data_dir),
-        );
-        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&file, text).map_err(|e| format!("Couldn't save {}: {e}", file.display()))?;
-        systemctl(&["daemon-reload"])?;
+        write_unit(cfg, &program, true)?;
         systemctl(&["enable", &unit]).map_err(|e| format!("Couldn't set the server to start with the computer: {e}"))?;
         ensure_linger();
         return crate::keeper::set_timer();
@@ -551,9 +595,7 @@ pub fn upkeep_autostart(hosted: &[ServerConfig], first_time: bool) {
     let mut any = false;
     for cfg in hosted {
         let legacy = autostart_file(cfg).map_or(false, |p| p.exists());
-        // Made before servers got their box: it counts from the server's next start.
-        let open = service_installed(cfg) && unit_file(cfg).and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| !t.contains("ProtectHome="));
-        if first_time || open || (legacy && have_systemd()) {
+        if first_time || (legacy && have_systemd()) {
             if let Err(e) = set_autostart(true, cfg) {
                 crate::settings::log_line(&format!("hosting: couldn't set \"{}\" to start with the computer: {e}", cfg.name));
             }
@@ -563,6 +605,12 @@ pub fn upkeep_autostart(hosted: &[ServerConfig], first_time: bool) {
     if any {
         if let Err(e) = refresh_server_program() {
             crate::settings::log_line(&format!("hosting: {e}"));
+        } else {
+            for cfg in hosted.iter().filter(|c| service_installed(c)) {
+                if let Err(e) = refresh_unit(cfg) {
+                    crate::settings::log_line(&format!("hosting: {e}"));
+                }
+            }
         }
         if let Err(e) = crate::keeper::set_timer() {
             crate::settings::log_line(&format!("hosting: {e}"));

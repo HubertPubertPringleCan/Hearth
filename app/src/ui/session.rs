@@ -374,7 +374,7 @@ impl HearthApp {
         }
         let (mut open, mut leave) = (false, false);
         self.swap_away();
-        egui::Panel::bottom("callbar").exact_size(48.0).resizable(false).frame(Frame::new().fill(Color32::from_rgb(0x18, 0x22, 0x1c)).inner_margin(Margin::symmetric(12, 4))).show(ui, |ui| {
+        egui::Panel::bottom("callbar").exact_size(48.0).resizable(false).frame(Frame::new().fill(c_call_bg()).inner_margin(Margin::symmetric(12, 4))).show(ui, |ui| {
             let Some(client) = self.client.clone() else { return };
             let (server, call, ping, me, people) = {
                 let s = client.shared.lock().unwrap();
@@ -383,7 +383,7 @@ impl HearthApp {
                 (s.server_name.clone(), call, s.ping_ms, s.me, people)
             };
             ui.horizontal_centered(|ui| {
-                dot_label(ui, RichText::new(format!("In a call: {call}")).color(C_GREEN).strong(), C_GREEN);
+                dot_label(ui, RichText::new(format!("In a call: {call}")).color(c_green()).strong(), c_green());
                 ui.label(RichText::new(format!("{server}{}", ping.map(|p| format!(" · {p} ms")).unwrap_or_default())).color(c_muted()).size(12.5));
                 let room = ((ui.available_width() - 470.0) / 32.0).max(0.0) as usize;
                 for m in people.iter().take(room.min(8)) {

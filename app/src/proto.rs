@@ -520,7 +520,13 @@ pub enum S2C {
     Code { code: String, until: u64, label: String },
     CodeFailed { reason: String },
     /// The host's version, and how many people are in calls.
-    HostState { version: String, in_call: u32 },
+    HostState {
+        version: String,
+        in_call: u32,
+        /// It runs in its box (see `hosting`).
+        #[serde(default)]
+        locked: bool,
+    },
     /// On the guest list, but an admin has to say yes first.
     Waiting,
     /// Every address this server can be reached at.

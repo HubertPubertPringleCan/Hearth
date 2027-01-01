@@ -254,7 +254,7 @@ impl HearthApp {
                 }
                 let (rect, resp) = ui.allocate_exact_size(vec2(CARD, CARD), Sense::hover());
                 let p = ui.painter_at(rect);
-                p.rect_filled(rect, CornerRadius::same(8), c_input());
+                p.rect_filled(rect, corner(8), c_input());
                 match &d.tex {
                     Some(tex) => {
                         let s = tex.size_vec2();
@@ -318,7 +318,7 @@ impl HearthApp {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-overlay")));
         p.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(150));
         let card = Rect::from_center_size(screen.center(), vec2(360.0, 120.0));
-        p.rect_filled(card, CornerRadius::same(14), c_accent_dark());
+        p.rect_filled(card, corner(14), c_accent_dark());
         p.text(card.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, "📎", egui::FontId::proportional(30.0), Color32::WHITE);
         p.text(card.center() + vec2(0.0, 24.0), Align2::CENTER_CENTER, "Drop to add to your message", egui::FontId::proportional(17.0), Color32::WHITE);
     }

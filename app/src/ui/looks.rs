@@ -44,7 +44,7 @@ impl HearthApp {
                 ui.painter().text(rect.left_bottom() + vec2(10.0, -13.0), Align2::LEFT_CENTER, p.0, FontId::proportional(12.0), t.text);
                 let on = look.base == l.base && look.accent == l.accent && look.gradient == l.gradient && look.effect == l.effect && look.picture.is_none();
                 if on || resp.hovered() {
-                    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.0, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
+                    ui.painter().rect_stroke(rect, corner(8), Stroke::new(2.0, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
                 }
                 if resp.clicked() {
                     *look = l;
@@ -113,8 +113,14 @@ impl HearthApp {
         }
     }
 
-    /// The server on screen as it should look: its own look, or the one being tried out.
+    /// What's on screen as it should look: the server's own look, or the one being tried out, or
+    /// else the app's skin.
     pub(super) fn server_look(&self) -> Look {
+        skins::over_skin(self.own_look(), &self.settings)
+    }
+
+    /// What the server on screen chose for itself: nothing, when the app's skin is to be seen.
+    fn own_look(&self) -> Look {
         let Some(c) = self.client.as_ref().filter(|_| self.page.is_none()) else { return Look::default() };
         if c.status() != ConnStatus::Connected {
             return Look::default();

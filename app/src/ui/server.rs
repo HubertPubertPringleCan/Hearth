@@ -7,17 +7,6 @@ use egui::{pos2, Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, TextEdit
 
 impl HearthApp {
     pub(super) fn server_view(&mut self, ui: &mut Ui, full: bool) {
-        let look = self.server_look();
-        if theme().over_background {
-            // Nothing moves behind a stream.
-            let mut look = look;
-            if self.view == MainView::Stage {
-                look.effect.clear();
-            }
-            if self.view != MainView::Stage {
-                self.paint_look(ui, ui.available_rect_before_wrap(), &look, 0.0);
-            }
-        }
         if self.look_draft.is_some() && !full {
             self.customize_panel(ui);
         }
@@ -316,7 +305,7 @@ impl HearthApp {
                 .map(|c| c.name.clone())
                 .unwrap_or_default();
             ui.horizontal(|ui| {
-                dot_label(ui, RichText::new(format!("Voice: {call_name}")).color(C_GREEN).strong().size(12.5), C_GREEN);
+                dot_label(ui, RichText::new(format!("Voice: {call_name}")).color(c_green()).strong().size(12.5), c_green());
                 if let Some(p) = client.shared.lock().unwrap().ping_ms {
                     ui.label(RichText::new(format!("{p} ms")).color(c_muted()).size(11.5));
                 }
@@ -566,7 +555,7 @@ impl HearthApp {
             egui::Panel::top("callstage").exact_size(rows as f32 * (small.y + GAP) + 64.0)
         };
         panel
-            .frame(Frame::new().fill(if theme() == HEARTH { Color32::from_rgb(0x11, 0x12, 0x15) } else { over(c_rail()) }).inner_margin(Margin::same(12)))
+            .frame(Frame::new().fill(if theme() == HEARTH { Color32::from_rgb(0x11, 0x12, 0x15) } else { over(c_stage()) }).inner_margin(Margin::same(12)))
             .show(ui, |ui| {
                 // (A panel that can be dragged otherwise shrinks around what's in it.)
                 ui.set_min_height(ui.available_height());
@@ -588,7 +577,7 @@ impl HearthApp {
                             continue;
                         }
                         let level = self.talk_level(&client, m.id, me);
-                        ui.painter().rect_filled(r, CornerRadius::same(12), c_card());
+                        ui.painter().rect_filled(r, corner(12), c_card());
                         let camera = has_camera(self, m);
                         let seen = camera && self.paint_camera(ui, r, m.id, me);
                         let icon = if m.device == crate::music::DEVICE { "" } else if m.deafened { "🎧" } else if m.muted { "🔇" } else { "" };
@@ -597,7 +586,7 @@ impl HearthApp {
                             let g = ui.painter().layout_no_wrap(m.name().to_string(), emoji::people(12.5), Color32::WHITE);
                             let w = g.size().x + if icon.is_empty() { 14.0 } else { 32.0 };
                             let tag = Rect::from_min_size(r.left_bottom() + vec2(6.0, -28.0), vec2(w, 22.0));
-                            ui.painter().rect_filled(tag, CornerRadius::same(6), Color32::from_black_alpha(170));
+                            ui.painter().rect_filled(tag, corner(6), Color32::from_black_alpha(170));
                             ui.painter().galley(tag.min + vec2(7.0, (22.0 - g.size().y) / 2.0), g, Color32::WHITE);
                             ui.painter().text(tag.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(12.0), C_LIVE);
                         } else {
@@ -610,7 +599,7 @@ impl HearthApp {
                             }
                         }
                         if level > 0.0 {
-                            ui.painter().rect_stroke(r, CornerRadius::same(12), Stroke::new(2.0, C_GREEN), egui::StrokeKind::Inside);
+                            ui.painter().rect_stroke(r, corner(12), Stroke::new(2.0, c_green()), egui::StrokeKind::Inside);
                         }
                         let tip = match (seen, self.big_camera == Some(m.id)) {
                             (false, _) => "Volume and profile",
@@ -719,11 +708,11 @@ impl HearthApp {
         let Some(info) = &m.stream else { return false };
         if self.pops.contains_key(&m.id) {
             // It has its own window: not shown a second time here.
-            ui.painter().rect_filled(rect, CornerRadius::same(12), c_card().gamma_multiply(0.6));
+            ui.painter().rect_filled(rect, corner(12), c_card().gamma_multiply(0.6));
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Popped", FontId::proportional(16.0), c_muted());
             return resp.on_hover_text(format!("{}'s screen is in its own window. Click to bring that window to the front.", m.name())).clicked();
         }
-        ui.painter().rect(rect, CornerRadius::same(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, C_LIVE), egui::StrokeKind::Inside);
+        ui.painter().rect(rect, corner(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, C_LIVE), egui::StrokeKind::Inside);
         let picture = if self.watching.contains(&m.id) { self.stream_picture(m.id) } else { None };
         if let Some((frame, ts, _, _)) = picture {
             let s = ((rect.width() - 8.0) / ts.x).min((rect.height() - 8.0) / ts.y);
@@ -734,7 +723,7 @@ impl HearthApp {
             ui.painter().text(rect.center() + vec2(0.0, 34.0), Align2::CENTER_CENTER, format!("{}p · {} fps", info.height, info.fps), FontId::proportional(11.0), c_muted());
         }
         let tag = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 18.0));
-        ui.painter().rect_filled(tag, CornerRadius::same(4), C_LIVE);
+        ui.painter().rect_filled(tag, corner(4), C_LIVE);
         ui.painter().text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(10.5), Color32::WHITE);
         resp.on_hover_text(if m.id == me { "Your stream" } else { "Watch this stream" }).clicked() && m.id != me
     }
@@ -831,10 +820,10 @@ impl HearthApp {
                 }
                 self.draft_strip(ui, channel);
                 self.suggestions(ui, channel);
-                Frame::new().fill(c_input()).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
+                Frame::new().fill(c_input()).corner_radius(corner(10)).inner_margin(Margin::symmetric(8, 6)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if ui
-                            .add(egui::Button::new(RichText::new("+").size(18.0).strong()).corner_radius(CornerRadius::same(14)).min_size(vec2(28.0, 28.0)))
+                            .add(egui::Button::new(RichText::new("+").size(18.0).strong()).corner_radius(corner(14)).min_size(vec2(28.0, 28.0)))
                             .on_hover_text("Add pictures or files (or drop them on the window, or paste a picture)")
                             .clicked()
                         {
@@ -1021,7 +1010,7 @@ impl HearthApp {
                         .or_insert_with(|| ui.ctx().load_texture(format!("thumb{}", att.file_id), thumb.clone(), TextureOptions::LINEAR));
                     let size = tex.resolution_vec2();
                     let scale = (400.0 / size.x).min(300.0 / size.y).min(1.0);
-                    let resp = ui.add(egui::Image::new(&*tex).fit_to_exact_size(size * scale).corner_radius(CornerRadius::same(8)).sense(Sense::click()));
+                    let resp = ui.add(egui::Image::new(&*tex).fit_to_exact_size(size * scale).corner_radius(corner(8)).sense(Sense::click()));
                     if resp.on_hover_text("Click to view full size").clicked() {
                         self.image_viewer = Some(att.file_id);
                     }
@@ -1033,7 +1022,7 @@ impl HearthApp {
                     });
                 }
                 View::Saved(p) => {
-                    ui.label(RichText::new(format!("✔ Saved to {}", p.display())).color(C_GREEN).size(12.0));
+                    ui.label(RichText::new(format!("✔ Saved to {}", p.display())).color(c_green()).size(12.0));
                 }
                 View::Failed(e) => {
                     ui.label(RichText::new(format!("{} — {e}", att.name)).color(C_LIVE).size(12.0));
@@ -1041,7 +1030,7 @@ impl HearthApp {
             }
             return;
         }
-        Frame::new().fill(c_card()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+        Frame::new().fill(c_card()).corner_radius(corner(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.set_max_width(420.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("📄").size(26.0));
@@ -1059,7 +1048,7 @@ impl HearthApp {
                                 let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
                             }
                         }
-                        ui.label(RichText::new("✔ Saved").color(C_GREEN));
+                        ui.label(RichText::new("✔ Saved").color(c_green()));
                     }
                     View::Failed(e) => {
                         ui.label(RichText::new(e).color(C_LIVE).size(11.5));
@@ -1191,7 +1180,7 @@ impl HearthApp {
     fn tile(&mut self, ui: &mut Ui, _ctx: &egui::Context, rect: Rect, m: &Member, me: u32, focused: bool, actions: &mut Vec<(u32, Press)>) {
         let info = m.stream.clone().unwrap_or(StreamInfo { width: 16, height: 9, fps: 0, kbps: 0, encoder: String::new(), audio: false });
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(10), Color32::BLACK);
+        painter.rect_filled(rect, corner(10), Color32::BLACK);
         let popped = self.pops.contains_key(&m.id);
         let watching = (self.watching.contains(&m.id) || m.id == me) && !popped;
         let mut stats = String::new();
@@ -1208,7 +1197,7 @@ impl HearthApp {
             }
             watch::surface(ui, rect, id, &self.video.clone(), watch::Place::Stage, picture, &mut zoom, self.settings.stream);
         } else {
-            painter.rect_filled(rect.shrink(1.0), CornerRadius::same(10), if popped { c_card().gamma_multiply(0.6) } else { c_card() });
+            painter.rect_filled(rect.shrink(1.0), corner(10), if popped { c_card().gamma_multiply(0.6) } else { c_card() });
             let c = rect.center();
             let av = Rect::from_center_size(c - vec2(0.0, 30.0), vec2(60.0, 60.0));
             self.paint_avatar(ui, av, &m.profile, 0.0);
@@ -1228,12 +1217,12 @@ impl HearthApp {
             }
         }
         let tag = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(40.0, 20.0));
-        painter.rect_filled(tag, CornerRadius::same(4), C_LIVE);
+        painter.rect_filled(tag, corner(4), C_LIVE);
         painter.text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(11.0), Color32::WHITE);
         let name = if m.id == me { format!("{} (your preview)", m.name()) } else { m.name().to_string() };
         let galley = painter.layout_no_wrap(name, emoji::people(13.0), Color32::WHITE);
         let nr = Rect::from_min_size(tag.right_top() + vec2(6.0, 0.0), galley.size() + vec2(12.0, 6.0));
-        painter.rect_filled(nr, CornerRadius::same(4), Color32::from_black_alpha(160));
+        painter.rect_filled(nr, corner(4), Color32::from_black_alpha(160));
         painter.galley(nr.min + vec2(6.0, 3.0), galley, Color32::WHITE);
         let pointed = watching && (ui.rect_contains_pointer(rect) || watch::panel_open(ui.ctx(), id).is_some());
         if !stats.is_empty() {
@@ -1284,7 +1273,7 @@ enum Code {
 fn channel_row(ui: &mut Ui, icon: &str, name: &str, selected: bool, unread: u32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let fill = if selected { c_hover() } else if resp.hovered() { c_card() } else { Color32::TRANSPARENT };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().rect_filled(rect, corner(6), fill);
     let color = if selected || unread > 0 { c_text() } else { c_muted() };
     ui.painter().text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, icon, FontId::proportional(15.0), c_muted());
     ui.painter().text(rect.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.5), color);
@@ -1300,7 +1289,7 @@ fn channel_row(ui: &mut Ui, icon: &str, name: &str, selected: bool, unread: u32)
 fn stream_row(ui: &mut Ui, name: &str, mine: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), c_card());
+        ui.painter().rect_filled(rect, corner(6), c_card());
     }
     let p = ui.painter();
     p.text(rect.left_center() + vec2(34.0, 0.0), Align2::LEFT_CENTER, "🖥", FontId::proportional(14.0), c_text());
@@ -1310,7 +1299,7 @@ fn stream_row(ui: &mut Ui, name: &str, mine: bool) -> egui::Response {
     let w = g.size().x;
     p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, c_text());
     let tag = Rect::from_min_size(egui::pos2(x + w + 6.0, rect.center().y - 8.0), vec2(32.0, 16.0));
-    p.rect_filled(tag, CornerRadius::same(4), C_LIVE);
+    p.rect_filled(tag, corner(4), C_LIVE);
     p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(9.5), Color32::WHITE);
     resp.on_hover_text(if mine { "You're sharing your screen" } else { "Click to watch" })
 }

@@ -251,10 +251,10 @@ impl HearthApp {
                         };
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
                         let text = ping.map(|p| format!("{p} ms")).unwrap_or_else(|| "call".into());
-                        let g = ui.painter().layout_no_wrap(text, FontId::proportional(10.5), C_GREEN);
+                        let g = ui.painter().layout_no_wrap(text, FontId::proportional(10.5), c_green());
                         let left = rect.center().x - (g.size().x + 9.0) / 2.0;
-                        ui.painter().circle_filled(pos2(left + 3.0, rect.center().y), 3.0, C_GREEN);
-                        ui.painter().galley(pos2(left + 9.0, rect.center().y - g.size().y / 2.0), g, C_GREEN);
+                        ui.painter().circle_filled(pos2(left + 3.0, rect.center().y), 3.0, c_green());
+                        ui.painter().galley(pos2(left + 9.0, rect.center().y - g.size().y / 2.0), g, c_green());
                         resp.on_hover_text(format!("In a call: {name}"));
                     }
                 });
@@ -324,7 +324,7 @@ impl HearthApp {
 
 fn line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(0x34, 0x36, 0x3d));
+    ui.painter().rect_filled(rect, CornerRadius::ZERO, c_line());
 }
 
 fn icon_button(ui: &mut Ui, icon: &str, size: egui::Vec2, fill: Option<Color32>, on: bool) -> egui::Response {
@@ -349,7 +349,7 @@ fn channel_tile(ui: &mut Ui, icon: &str, short: &str, selected: bool, unread: u3
     let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 32.0), Sense::click());
     let p = ui.painter();
     let fill = if selected { c_hover() } else if resp.hovered() { c_card() } else { Color32::TRANSPARENT };
-    p.rect_filled(rect, CornerRadius::same(8), fill);
+    p.rect_filled(rect, corner(8), fill);
     let color = if selected || unread > 0 { c_text() } else { c_muted() };
     let sign = p.layout_no_wrap(icon.to_string(), FontId::proportional(11.0), c_muted());
     let name = p.layout_no_wrap(short.to_string(), FontId::proportional(13.5), color);
@@ -370,7 +370,7 @@ fn stream_tile(ui: &mut Ui, name: &str, mine: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 18.0), Sense::click());
     let p = ui.painter();
     let r = Rect::from_center_size(rect.center(), vec2(if resp.hovered() { 40.0 } else { 36.0 }, 17.0));
-    p.rect_filled(r, CornerRadius::same(4), C_LIVE);
+    p.rect_filled(r, corner(4), C_LIVE);
     p.text(r.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(10.0), Color32::WHITE);
     resp.on_hover_text(if mine { "You're sharing your screen".to_string() } else { format!("{name}'s screen: click to watch") })
 }

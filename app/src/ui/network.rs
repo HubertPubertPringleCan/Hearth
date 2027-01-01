@@ -76,7 +76,7 @@ impl HearthApp {
         if !d.has_problem() {
             if !compact {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("✔ Connection check: nothing is blocking the private network.").color(C_GREEN).size(12.5));
+                    ui.label(RichText::new("✔ Connection check: nothing is blocking the private network.").color(c_green()).size(12.5));
                     if running {
                         ui.spinner();
                     } else if ui.small_button("Check again").clicked() {
@@ -87,9 +87,9 @@ impl HearthApp {
             return;
         }
         Frame::new()
-            .fill(Color32::from_rgb(0x3a, 0x22, 0x22))
+            .fill(c_warn_bg())
             .stroke(Stroke::new(1.0, C_LIVE))
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(corner(8))
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -165,7 +165,7 @@ impl HearthApp {
                     }
                     match &msg {
                         Some(Err(e)) if e == "PERMISSION" => {
-                            Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                            Frame::new().fill(c_main()).corner_radius(corner(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                                 ui.label(RichText::new("Hearth needs permission to control Tailscale (asked once).").strong());
                                 ui.label(
                                     RichText::new("Your computer will ask for your password. After that, signing in and other changes work from here.")
@@ -178,7 +178,7 @@ impl HearthApp {
                             });
                         }
                         Some(Ok(t)) => {
-                            ui.label(RichText::new(format!("✔ {t}")).color(C_GREEN));
+                            ui.label(RichText::new(format!("✔ {t}")).color(c_green()));
                         }
                         Some(Err(e)) => {
                             ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
@@ -342,7 +342,7 @@ impl HearthApp {
                 for f in &list {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                        ui.painter().rect_filled(rect, CornerRadius::same(8), c_input());
+                        ui.painter().rect_filled(rect, corner(8), c_input());
                         ui.painter().text(rect.center(), Align2::CENTER_CENTER, initials(&f.name), FontId::proportional(12.0), c_text());
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&f.name).strong());
@@ -415,7 +415,7 @@ impl HearthApp {
             }
         });
         if let Some(l) = &link {
-            Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            Frame::new().fill(c_main()).corner_radius(corner(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     qr_code(ui, l, 120.0);
                     ui.vertical(|ui| {
@@ -459,7 +459,7 @@ impl HearthApp {
             ui.label(RichText::new(title).size(12.5).strong());
             for p in list {
                 ui.horizontal(|ui| {
-                    let color = if p.online { C_GREEN } else { c_muted() };
+                    let color = if p.online { c_green() } else { c_muted() };
                     let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, color);
                     ui.label(RichText::new(&p.name).strong());
@@ -482,7 +482,7 @@ impl HearthApp {
 fn network_badge(st: &Option<crate::tailnet::TailnetStatus>) -> (&'static str, Color32) {
     match st {
         None => ("Checking…", c_muted()),
-        Some(s) if s.connected() => ("Connected", C_GREEN),
+        Some(s) if s.connected() => ("Connected", c_green()),
         Some(s) if !s.installed => ("Not installed", C_LIVE),
         Some(s) if s.signed_out() => ("Signed out", c_accent()),
         Some(_) => ("Not connected", c_accent()),

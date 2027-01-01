@@ -138,7 +138,7 @@ impl HearthApp {
         if open && self.setup.is_none() {
             self.new_setup(false, true);
         }
-        let stroke = Stroke::new(1.5, if open { c_accent() } else { c_input() });
+        let stroke = if !open && theme().edge > 0.0 { edge() } else { Stroke::new(1.5, if open { c_accent() } else { c_input() }) };
         let mut toggle = false;
         card_frame().stroke(stroke).inner_margin(Margin::same(24)).show(ui, |ui| {
             ui.set_width(w - 51.0);
@@ -223,7 +223,7 @@ impl HearthApp {
     }
 
     fn setup_offline(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        note_frame(Color32::from_rgb(0x3b, 0x17, 0x1a)).show(ui, |ui| {
+        note_frame(c_warn_bg()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 warning_sign(ui, 22.0);
@@ -330,7 +330,7 @@ impl HearthApp {
             let invite = mesh::decode_invite(&code);
             match &invite {
                 Some(i) => {
-                    ui.label(RichText::new(format!("✔ Code for \"{}\"", i.n)).color(C_GREEN));
+                    ui.label(RichText::new(format!("✔ Code for \"{}\"", i.n)).color(c_green()));
                     if i.k.is_none() {
                         ui.label(
                             RichText::new("This code has no join key, so it only works if this computer is already on your friend's network. If joining fails, ask them to finish step 2 of their setup and send a new code.")
@@ -569,7 +569,7 @@ impl HearthApp {
 }
 
 fn note_frame(fill: Color32) -> Frame {
-    Frame::new().fill(fill).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12))
+    Frame::new().fill(fill).corner_radius(corner(10)).inner_margin(Margin::same(12))
 }
 
 /// A big button with a picture, a title and a line of explanation.
@@ -584,7 +584,7 @@ fn choice(ui: &mut Ui, icon: &str, title: &str, text: &str) -> egui::Response {
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(12),
+        corner(12),
         if active { c_hover() } else { c_side() },
         Stroke::new(1.5, if active { c_accent() } else { c_input() }),
         egui::StrokeKind::Inside,

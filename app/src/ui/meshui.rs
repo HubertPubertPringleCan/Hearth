@@ -126,7 +126,7 @@ impl HearthApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (text, color) = match &st {
                         None => ("Checking…", c_muted()),
-                        Some(s) if s.connected() => ("On", C_GREEN),
+                        Some(s) if s.connected() => ("On", c_green()),
                         Some(s) if s.running && s.state == "NeedsLogin" => ("Ready to join invites", c_accent()),
                         Some(_) => ("Off", c_muted()),
                     };
@@ -183,7 +183,7 @@ impl HearthApp {
                 for (net, s) in joined {
                     ui.horizontal(|ui| {
                         let on = s.connected();
-                        dot_label(ui, RichText::new(s.network.clone().unwrap_or_else(|| "A friend's network".into())), if on { C_GREEN } else { c_muted() });
+                        dot_label(ui, RichText::new(s.network.clone().unwrap_or_else(|| "A friend's network".into())), if on { c_green() } else { c_muted() });
                         let n = s.peers.iter().filter(|p| p.online).count();
                         ui.label(RichText::new(if on { format!("{} · {n} online", s.ip.clone().unwrap_or_default()) } else { "Not connected".into() }).size(12.0).color(c_muted()));
                         if ui.add_enabled(!busy, egui::Button::new("Leave").small()).on_hover_text("You'd need a new code to come back").clicked() {
@@ -200,7 +200,7 @@ impl HearthApp {
             }
             match &msg {
                 Some(Ok(t)) => {
-                    ui.label(RichText::new(format!("✔ {t}")).color(C_GREEN).size(12.5));
+                    ui.label(RichText::new(format!("✔ {t}")).color(c_green()).size(12.5));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
@@ -274,7 +274,7 @@ impl HearthApp {
                     }
                     Some(Ok(code)) => {
                         ui.label(RichText::new("Send this server code to your friend. They paste it into Server Code under Join a server in Hearth and press Join.").strong());
-                        Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                        Frame::new().fill(c_main()).corner_radius(corner(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 qr_code(ui, code, 120.0);
                                 ui.vertical(|ui| {

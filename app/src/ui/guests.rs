@@ -122,7 +122,7 @@ impl GuestsWin {
 fn dot(ui: &mut Ui, online: bool) {
     let (r, resp) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
     if online {
-        ui.painter().circle_filled(r.center(), 4.0, C_GREEN);
+        ui.painter().circle_filled(r.center(), 4.0, c_green());
     } else {
         ui.painter().circle_stroke(r.center(), 3.5, Stroke::new(1.5, c_muted()));
     }
@@ -134,7 +134,7 @@ fn note(ui: &mut Ui, text: impl Into<String>) {
 }
 
 fn panel(ui: &mut Ui, edge: Option<Color32>, add: impl FnOnce(&mut Ui)) {
-    let mut f = Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10));
+    let mut f = Frame::new().fill(c_main()).corner_radius(corner(8)).inner_margin(Margin::same(10));
     if let Some(c) = edge {
         f = f.stroke(Stroke::new(2.0, c));
     }
@@ -149,7 +149,7 @@ fn red_button(ui: &mut Ui, text: &str) -> bool {
 }
 
 fn code_box(ui: &mut Ui, code: &str, copied: &mut bool, lines: &[&str]) {
-    Frame::new().fill(c_input()).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
+    Frame::new().fill(c_input()).corner_radius(corner(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.add(egui::Label::new(RichText::new(code).monospace().size(11.0)).wrap());
         if ui.add(accent_button("Copy code")).clicked() {

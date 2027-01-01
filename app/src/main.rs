@@ -309,6 +309,15 @@ fn main() {
         }
         return;
     }
+    // The plain program out of an AppImage, for servers.
+    if let Some(i) = args.iter().position(|a| a == "--unpack-program") {
+        let Some(to) = args.get(i + 1) else { return usage() };
+        if let Err(e) = std::env::current_exe().and_then(|me| std::fs::copy(me, to)) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Run by a timer on computers that host servers.
     if args.iter().any(|a| a == "--update-servers") {
         keeper::run();

@@ -154,7 +154,7 @@ fn draw_wave(p: &egui::Painter, r: Rect, wave: &[u8], view: (f64, f64), inside: 
         let h = (peak * r.height() * 0.46).max(0.75);
         let sx = r.left() + x as f32 + 0.5;
         let mid = (a + b) / 2.0;
-        let color = if mid >= inside.0 && mid <= inside.1 { c_accent() } else { Color32::from_rgb(0x5c, 0x5e, 0x68) };
+        let color = if mid >= inside.0 && mid <= inside.1 { c_accent() } else { mix(c_main(), c_text(), 0.3) };
         p.line_segment([pos2(sx, r.center().y - h), pos2(sx, r.center().y + h)], Stroke::new(1.0, color));
     }
 }
@@ -277,11 +277,11 @@ impl HearthApp {
         let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
         let resp = resp.on_hover_text("The whole sound: click or drag to move around in it");
         let p = ui.painter_at(r);
-        p.rect_filled(r, CornerRadius::same(4), c_main());
+        p.rect_filled(r, corner(4), c_main());
         draw_wave(&p, r, &sound.wave, (0.0, len), part);
         let ox = |s: f64| r.left() + (s / len) as f32 * r.width();
         let window = Rect::from_min_max(pos2(ox(c.view.0), r.top()), pos2(ox(c.view.1).max(ox(c.view.0) + 3.0), r.bottom()));
-        p.rect(window, CornerRadius::same(3), Color32::from_white_alpha(14), Stroke::new(1.0, c_text()), egui::StrokeKind::Inside);
+        p.rect(window, corner(3), Color32::from_white_alpha(14), Stroke::new(1.0, c_text()), egui::StrokeKind::Inside);
         if resp.clicked() || resp.dragged() {
             if let Some(m) = resp.interact_pointer_pos() {
                 let at = ((m.x - r.left()) / r.width()) as f64 * len;
@@ -293,7 +293,7 @@ impl HearthApp {
 
         let (r, resp) = ui.allocate_exact_size(vec2(w, 150.0), Sense::click_and_drag());
         let p = ui.painter_at(r);
-        p.rect_filled(r, CornerRadius::same(6), c_main());
+        p.rect_filled(r, corner(6), c_main());
         // Zoom and sideways scroll.
         if resp.hovered() {
             let (scroll, pinch, hover) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta(), i.pointer.hover_pos()));
@@ -367,7 +367,7 @@ impl HearthApp {
             }
             p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(3.0, c_accent()));
             let grip = Rect::from_center_size(pos2(x + dir * 4.0, r.center().y), vec2(10.0, 34.0));
-            p.rect_filled(grip, CornerRadius::same(3), c_accent());
+            p.rect_filled(grip, corner(3), c_accent());
             p.line_segment([grip.center() - vec2(0.0, 8.0), grip.center() + vec2(0.0, 8.0)], Stroke::new(1.5, Color32::WHITE));
         }
         if let Some(now) = c.position() {

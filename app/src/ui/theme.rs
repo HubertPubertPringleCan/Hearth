@@ -1,5 +1,6 @@
-//! The colours everything is drawn in. Normally Hearth's own; on a server with a look of its own
-//! they follow from that look's page colour and accent.
+//! The colours and shapes everything is drawn in. Normally those of the skin chosen for the app (see
+//! `skins`); on a server with a look of its own the colours follow from that look's page colour and
+//! accent, while corners, outlines and the font stay those of the skin.
 
 use crate::proto::Look;
 use egui::{Color32, Stroke};
@@ -25,6 +26,17 @@ pub struct Theme {
     pub dark: bool,
     /// A background is drawn behind the page: the panels over it are see-through.
     pub over_background: bool,
+    /// How solid those panels are, 0..1.
+    pub solid: f32,
+    /// Corners: 1.0 is Hearth's own roundness, 0.0 is square.
+    pub round: f32,
+    /// How thick the outline of cards and buttons is, how much of the text's colour is in it, and
+    /// how much of the accent.
+    pub edge: f32,
+    pub edge_ink: f32,
+    pub edge_accent: f32,
+    /// Under cards.
+    pub shadow: egui::Shadow,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -47,10 +59,18 @@ pub const HEARTH: Theme = Theme {
     line: rgb(0x34, 0x36, 0x3d),
     dark: true,
     over_background: false,
+    solid: 0.86,
+    round: 1.0,
+    edge: 0.0,
+    edge_ink: 0.16,
+    edge_accent: 0.0,
+    shadow: egui::Shadow::NONE,
 };
 
 thread_local! {
     static NOW: Cell<Theme> = const { Cell::new(HEARTH) };
+    /// The skin of the app, which every other look starts from.
+    static SKIN: Cell<Theme> = const { Cell::new(HEARTH) };
 }
 
 pub fn theme() -> Theme {
@@ -72,7 +92,41 @@ pub fn c_main_bg() -> Color32 {
 
 /// Side panels, the top bar and the user area over a background let a little of it through.
 pub fn over(c: Color32) -> Color32 {
-    if theme().over_background { c.gamma_multiply(0.86) } else { c }
+    if theme().over_background { c.gamma_multiply(theme().solid) } else { c }
+}
+
+/// Round corners, as round as the skin has them. `r` is what they are in Hearth's own.
+pub fn corner(r: u8) -> egui::CornerRadius {
+    egui::CornerRadius::same((r as f32 * theme().round).round().min(255.0) as u8)
+}
+
+/// The outline of cards and buttons, if the skin has one.
+pub fn edge() -> Stroke {
+    let t = theme();
+    if t.edge == 0.0 {
+        return Stroke::NONE;
+    }
+    Stroke::new(t.edge, mix(mix(t.card, t.text, t.edge_ink), t.accent, t.edge_accent))
+}
+
+/// Green that can be read here (on light pages it's darker).
+pub fn c_green() -> Color32 {
+    readable(super::C_GREEN, c_main(), 3.2)
+}
+
+/// A card that warns, one that points something out, and the bar of a call going on elsewhere.
+pub fn c_warn_bg() -> Color32 {
+    mix(c_main(), super::C_LIVE, if theme().dark { 0.16 } else { 0.14 })
+}
+pub fn c_note_bg() -> Color32 {
+    mix(c_main(), c_accent(), 0.12)
+}
+pub fn c_call_bg() -> Color32 {
+    mix(c_rail(), super::C_GREEN, 0.1)
+}
+/// Behind videos and call tiles.
+pub fn c_stage() -> Color32 {
+    if theme().dark { mix(c_rail(), Color32::BLACK, 0.2) } else { c_rail() }
 }
 
 pub fn from_rgb(c: [u8; 3]) -> Color32 {
@@ -115,9 +169,10 @@ fn towards(c: Color32, on: Color32, least: f32, to: Color32) -> Color32 {
 
 impl Theme {
     pub fn from_look(look: &Look) -> Theme {
-        let mut t = HEARTH;
+        let mut t = SKIN.get();
         t.over_background = look.has_background() || super::effects::known(&look.effect);
-        if let Some(b) = look.base {
+        // (The skin's own page colour: its surfaces are there already.)
+        if let Some(b) = look.base.filter(|b| from_rgb(*b) != t.main) {
             let b = from_rgb(b);
             t.dark = contrast(Color32::WHITE, b) >= contrast(Color32::BLACK, b);
             t.main = b;
@@ -154,9 +209,14 @@ impl Theme {
             t.accent_dark = mix(t.main, t.accent, if t.dark { 0.32 } else { 0.28 });
             // The accent is also used for text.
             t.accent = if look.base.is_some() { readable(t.accent, t.main, 2.4) } else { t.accent };
-            t.on_accent = text_on(t.accent);
+            t.on_accent = if contrast(Color32::WHITE, t.accent) >= 3.0 { Color32::WHITE } else { rgb(0x1a, 0x1a, 0x1e) };
         }
         t
+    }
+
+    /// Make this what every look starts from.
+    pub fn set_skin(&self) {
+        replace_skin(*self);
     }
 
     /// Use these colours from now on.
@@ -165,6 +225,11 @@ impl Theme {
             set_visuals(ctx);
         }
     }
+}
+
+/// The same, telling what it was before.
+pub(super) fn replace_skin(t: Theme) -> Theme {
+    SKIN.replace(t)
 }
 
 pub fn set_visuals(ctx: &egui::Context) {
@@ -185,11 +250,11 @@ pub fn with<R>(ui: &mut egui::Ui, look: &Look, f: impl FnOnce(&mut egui::Ui) -> 
 fn visuals() -> egui::Visuals {
     let t = theme();
     let mut v = if t.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    let edge = |k: f32| mix(t.main, if t.dark { Color32::WHITE } else { Color32::BLACK }, k);
+    let shade = |k: f32| mix(t.main, if t.dark { Color32::WHITE } else { Color32::BLACK }, k);
     v.panel_fill = t.main;
     v.window_fill = t.card;
-    v.window_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x3a, 0x3c, 0x44) } else { edge(0.14) });
-    v.window_corner_radius = egui::CornerRadius::same(12);
+    v.window_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x3a, 0x3c, 0x44) } else { shade(0.14) });
+    v.window_corner_radius = corner(12);
     v.extreme_bg_color = t.input;
     v.faint_bg_color = t.card;
     v.hyperlink_color = t.accent;
@@ -197,13 +262,24 @@ fn visuals() -> egui::Visuals {
     v.selection.stroke = Stroke::new(1.0, t.accent);
     v.override_text_color = Some(t.text);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.corner_radius = egui::CornerRadius::same(6);
+        w.corner_radius = corner(6);
     }
     v.widgets.inactive.weak_bg_fill = t.input;
     v.widgets.inactive.bg_fill = t.input;
     v.widgets.hovered.weak_bg_fill = t.hover;
     v.widgets.hovered.bg_fill = t.hover;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x55, 0x57, 0x60) } else { edge(0.24) });
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x55, 0x57, 0x60) } else { shade(0.24) });
+    v.menu_corner_radius = corner(8);
+    if t.edge > 0.0 {
+        v.window_stroke = edge();
+        v.widgets.inactive.bg_stroke = edge();
+        v.widgets.hovered.bg_stroke = Stroke::new(t.edge, t.accent);
+        v.widgets.active.bg_stroke = Stroke::new(t.edge, t.accent);
+        v.widgets.open.bg_stroke = Stroke::new(t.edge, t.accent);
+    }
+    if t.shadow != egui::Shadow::NONE {
+        v.window_shadow = t.shadow;
+    }
     if t != HEARTH {
         // Title bars of windows.
         v.widgets.open.weak_bg_fill = t.side;
@@ -218,7 +294,7 @@ fn visuals() -> egui::Visuals {
 /// Ready-made looks: (name, page, accent, gradient, effect).
 pub type Preset = (&'static str, Option<[u8; 3]>, Option<[u8; 3]>, Option<[[u8; 3]; 2]>, &'static str);
 pub const PRESETS: &[Preset] = &[
-    ("Hearth", None, None, None, ""),
+    ("None", None, None, None, ""),
     ("Campfire", Some([0x2a, 0x1c, 0x17]), Some([0xff, 0x8a, 0x3d]), Some([[0x3a, 0x1f, 0x14], [0x14, 0x0d, 0x0d]]), "embers"),
     ("Midnight", Some([0x14, 0x17, 0x2b]), Some([0x7c, 0x8c, 0xff]), Some([[0x1a, 0x1f, 0x45], [0x0a, 0x0b, 0x18]]), "stars"),
     ("Winter", Some([0x1d, 0x2a, 0x38]), Some([0x6c, 0xc6, 0xff]), Some([[0x2c, 0x44, 0x5c], [0x14, 0x1c, 0x28]]), "snow"),
@@ -255,7 +331,8 @@ mod tests {
                 assert!(contrast(t.text, on) >= 4.5, "text on {on:?} for {l:?}: {}", contrast(t.text, on));
                 assert!(contrast(t.muted, on) >= 3.0, "muted on {on:?} for {l:?}: {}", contrast(t.muted, on));
             }
-            assert!(contrast(t.on_accent, t.accent) >= 2.0, "{l:?}");
+            // (Hearth's own white on orange stays as it always was.)
+            assert!(l.is_plain() || l.base.is_none() && l.accent.is_none() || contrast(t.on_accent, t.accent) >= 3.0, "{l:?}");
         }
         assert_eq!(Theme::from_look(&Look::default()), HEARTH);
     }

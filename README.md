@@ -33,6 +33,10 @@ Press **Music** in a call and summon the player. It joins like a person and play
 
 Hearth's own sounds (joining, leaving, streams, mute, deafen, messages) can be turned off or down under Settings > Notifications. Settings > Voice & audio > **Advanced** has each sound's own volume, and lets you swap it for a file, one of your soundboard sounds, or another of Hearth's.
 
+## Looks
+
+The 🎨 button at the bottom left changes how the whole app looks: **Ember**, **Glass**, **Terminal**, **Synthwave**, **Comic**, **Cloud**, or **Classic**, the plain dark one from before. Settings → Appearance shows them as pictures and has an accent colour of your own. Only you see it. Servers and profiles with a look of their own keep their colours, unless you turn that off there.
+
 ## Watching streams
 
 Point at a stream for its buttons. The **speaker** opens its volume, only for you; it's crossed out when a stream is shared without sound. **Upscaling** (AMD's FSR 1) goes from Performance, the lightest, to Quality, the best picture. **Frame gen** makes pictures between the real ones: 2× to 6×, or as many as your screen can show. **More settings…** in either has the sliders behind them, such as sharpness and how closely motion is followed. Both run on your graphics card, only change what you see, and cost the person sharing nothing.
@@ -80,7 +84,7 @@ hearth --invite --data DIR --admin --hours 1        # may manage the server
 
 **Limits.** Your internet connection has to accept incoming connections. Some providers share one address among several homes, and then this can't work; use Tailscale. Web browsers, and so phones, can't join from the internet. Once your account number has devices on a server, a browser can't use that number there either, not even over Tailscale: give the browser its own.
 
-What an open port shows: nothing. Whoever knocks without a code or a known device gets no answer at all, and is shut out after 20 wrong tries. Servers that start with the computer also run locked in, where they can't see your other files (on systems that allow it). If you open the web page through a name of your own, type that name in as the server's address, or the page is refused.
+What an open port shows: nothing. Whoever knocks without a code or a known device gets no answer at all, and is shut out after 20 wrong tries. From 1.0.11 on, servers that start with the computer also run locked in: they can't see your home folder or other drives, apart from their own folder and Hearth's network files. Some systems don't allow that; the server's ⚙ Settings say whether it's on. If you open the web page through a name of your own, type that name in as the server's address, or the page is refused.
 
 ## Will it work on my network?
 

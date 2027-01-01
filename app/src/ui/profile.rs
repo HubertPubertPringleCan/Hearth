@@ -49,7 +49,7 @@ impl HearthApp {
     }
 
     fn page_title(&mut self, ui: &mut Ui, title: &str, buttons: impl FnOnce(&mut Self, &mut Ui)) {
-        egui::Panel::top("page-title").exact_size(56.0).resizable(false).frame(Frame::new().fill(c_side()).inner_margin(Margin::symmetric(18, 0))).show(ui, |ui| {
+        egui::Panel::top("page-title").exact_size(56.0).resizable(false).frame(Frame::new().fill(over(c_side())).inner_margin(Margin::symmetric(18, 0))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label(person_text(title, 19.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -77,7 +77,7 @@ impl HearthApp {
             }
         });
         let w = (ui.available_width() * 0.42).clamp(330.0, 440.0);
-        egui::Panel::left("profile-controls").exact_size(w).resizable(false).frame(Frame::new().fill(c_main())).show(ui, |ui| {
+        egui::Panel::left("profile-controls").exact_size(w).resizable(false).frame(Frame::new().fill(over(c_main()))).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
                 Frame::new().inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| self.profile_controls(ui));
             });
@@ -180,7 +180,7 @@ impl HearthApp {
                     ui.add_space((rect.height() * 0.09).min(70.0));
                     let w = (rect.width() - 48.0).clamp(220.0, 540.0);
                     ui.allocate_ui_with_layout(vec2(w, 10.0), Layout::top_down(Align::Center), |ui| {
-                        Frame::new().fill(theme::over(c_card())).corner_radius(CornerRadius::same(18)).inner_margin(Margin::same(26)).show(ui, |ui| {
+                        Frame::new().fill(theme::over(c_card())).corner_radius(corner(18)).inner_margin(Margin::same(26)).show(ui, |ui| {
                             ui.set_width(w - 52.0);
                             self.avatar(ui, p, 128.0, 0.0);
                             ui.add_space(6.0);
@@ -191,7 +191,7 @@ impl HearthApp {
                             }
                             if !p.about.trim().is_empty() {
                                 ui.add_space(14.0);
-                                Frame::new().fill(theme::over(c_input())).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(16)).show(ui, |ui| {
+                                Frame::new().fill(theme::over(c_input())).corner_radius(corner(12)).inner_margin(Margin::same(16)).show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                                         section_label(ui, "ABOUT ME");
@@ -262,12 +262,12 @@ impl HearthApp {
             let known = egui::Id::unique(("member-card-height", id));
             let height = ui.ctx().data(|d| d.get_temp::<f32>(known));
             let rect = Rect::from_min_size(ui.max_rect().min, vec2(W, height.unwrap_or(260.0)));
-            ui.painter().rect_filled(rect.expand(1.0), CornerRadius::same(15), c_line());
+            ui.painter().rect_filled(rect.expand(1.0), corner(15), c_line());
             self.paint_look(ui, rect, &m.profile.look, 14.0);
             let r = theme::with(ui, &m.profile.look, |ui| {
                 Frame::new().inner_margin(Margin::same(18)).show(ui, |ui| {
                     ui.set_width(W - 36.0);
-                    Frame::new().fill(if theme::theme().over_background { c_card().gamma_multiply(0.8) } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                    Frame::new().fill(if theme::theme().over_background { c_card().gamma_multiply(0.8) } else { Color32::TRANSPARENT }).corner_radius(corner(10)).inner_margin(Margin::same(10)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let level = self.talk_level(&client, id, me);

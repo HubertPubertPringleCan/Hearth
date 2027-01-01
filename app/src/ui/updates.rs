@@ -95,7 +95,7 @@ impl HearthApp {
                     ctx.request_repaint_after(Duration::from_millis(200));
                 }
                 UpdateState::Ready { info, path } => {
-                    ui.label(small(&format!("✔ {} is ready", info.version)).color(C_GREEN));
+                    ui.label(small(&format!("✔ {} is ready", info.version)).color(c_green()));
                     if ui.add(egui::Button::new(small("Restart now").strong()).fill(c_accent()).small()).clicked() {
                         let p = path.clone();
                         me.restart_into_update(&ctx, &p);
@@ -114,7 +114,7 @@ impl HearthApp {
                 other => {
                     match other {
                         UpdateState::UpToDate => {
-                            ui.label(small("✔ up to date").color(C_GREEN));
+                            ui.label(small("✔ up to date").color(c_green()));
                         }
                         UpdateState::Failed(e) => {
                             ui.label(small("✖ couldn't update").color(C_LIVE)).on_hover_text(e);
@@ -241,7 +241,7 @@ impl HearthApp {
                 });
             }
             UpdateState::UpToDate => {
-                ui.label(RichText::new("✔ You have the newest version.").color(C_GREEN));
+                ui.label(RichText::new("✔ You have the newest version.").color(c_green()));
             }
             UpdateState::Failed(e) => {
                 ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
@@ -267,7 +267,7 @@ impl HearthApp {
                 ctx.request_repaint_after(Duration::from_millis(150));
             }
             UpdateState::Ready { info, path } => {
-                ui.label(RichText::new(format!("✔ Hearth {} is downloaded and ready.", info.version)).color(C_GREEN).strong());
+                ui.label(RichText::new(format!("✔ Hearth {} is downloaded and ready.", info.version)).color(c_green()).strong());
                 if ui.add(accent_button("Restart now")).clicked() {
                     let p = path.clone();
                     self.restart_into_update(ctx, &p);

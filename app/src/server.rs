@@ -151,6 +151,13 @@ pub struct ServerStatus {
     pub checks: bool,
     #[serde(default)]
     pub version: String,
+    /// It can't see the rest of the computer's files (see `hosting`).
+    #[serde(default)]
+    pub locked: bool,
+}
+
+fn locked() -> bool {
+    std::env::var_os("HEARTH_LOCKED").is_some()
 }
 
 struct Upload {
@@ -968,6 +975,7 @@ fn write_status(cfg: &ServerConfig, public_ip: Option<String>, public_port: u16,
         public_port: Some(public_port),
         checks: true,
         version: env!("CARGO_PKG_VERSION").into(),
+        locked: locked(),
     };
     if let Ok(s) = serde_json::to_string_pretty(&status) {
         let _ = fs::write(cfg.data_dir.join("status.json"), s);
@@ -1407,7 +1415,7 @@ fn serve(state: Arc<Mutex<State>>, r: Box<dyn Read + Send>, w: Box<dyn Write + S
         } else if let Some(C2S::HostState { .. }) = &hello {
             let in_call = st.conns.values().filter(|c| c.call.is_some() && !c.helper).count() as u32;
             drop(st);
-            outbox.send(&S2C::HostState { version: env!("CARGO_PKG_VERSION").into(), in_call });
+            outbox.send(&S2C::HostState { version: env!("CARGO_PKG_VERSION").into(), in_call, locked: locked() });
             std::thread::sleep(Duration::from_millis(200));
         } else {
             drop(st);

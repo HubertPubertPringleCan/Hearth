@@ -198,11 +198,12 @@ impl HearthApp {
             let c = theme.main.gamma_multiply(look.dim.min(100) as f32 / 100.0);
             p.add(rounded(rect, radius, None, |_| (pos2(0.0, 0.0), c)));
         }
-        if effects::known(&look.effect) && self.settings.show_effects {
+        let still = effects::still(&look.effect);
+        if effects::known(&look.effect) && (still || self.settings.show_effects) {
             let t = ctx.input(|i| i.time);
             let color = look.effect_color.unwrap_or(effects::usual_color(&look.effect));
             p.extend(effects::shapes(rect, &look.effect, color, look.amount, t));
-            if self.moving(&ctx) {
+            if !still && self.moving(&ctx) {
                 ctx.request_repaint_after(Duration::from_millis(16));
             }
         }

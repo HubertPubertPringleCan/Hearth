@@ -253,7 +253,7 @@ pub(super) fn buttons(ui: &mut Ui, rect: Rect, id: egui::Id, b: &Buttons) -> Opt
 fn volume_panel(ctx: &egui::Context, within: Rect, icon: Rect, id: egui::Id, v: f32) -> Option<f32> {
     let mut new = None;
     egui::Area::new(id.with("volume")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(icon.center_top() - vec2(0.0, 6.0)).constrain_to(within).show(ctx, |ui| {
-        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(corner(10)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().slider_width = 130.0;
                 let mut p = v * 100.0;
@@ -328,7 +328,7 @@ fn tune_menu(ctx: &egui::Context, within: Rect, button: Rect, id: egui::Id, whic
         }
     }
     let area = egui::Area::new(id.with("tune menu")).order(egui::Order::Foreground).pivot(Align2::CENTER_BOTTOM).fixed_pos(button.center_top() - vec2(0.0, 6.0)).constrain_to(within).show(ctx, |ui| {
-        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(6)).show(ui, |ui| {
+        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(corner(10)).inner_margin(Margin::same(6)).show(ui, |ui| {
             ui.set_width(if frames { 206.0 } else { 186.0 });
             ui.spacing_mut().item_spacing.y = 2.0;
             let before = *t;
@@ -361,7 +361,7 @@ fn tune_panel(ctx: &egui::Context, rect: Rect, id: egui::Id, which: Panel, t: &m
         ui.add(egui::Label::new(RichText::new(text).size(11.0).color(c_muted())).wrap());
     };
     egui::Area::new(id.with("tune")).order(egui::Order::Foreground).pivot(Align2::RIGHT_BOTTOM).fixed_pos(rect.right_bottom() + vec2(-8.0, -50.0)).constrain_to(rect).show(ctx, |ui| {
-        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().fill(ui.visuals().window_fill).stroke(Stroke::new(1.0, c_hover())).corner_radius(corner(10)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(300.0);
             ui.spacing_mut().slider_width = 170.0;
             ui.horizontal(|ui| {
@@ -448,7 +448,7 @@ fn tune_panel(ctx: &egui::Context, rect: Rect, id: egui::Id, which: Panel, t: &m
 pub(super) fn caption(ui: &Ui, at: Pos2, text: &str) {
     let g = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(11.5), Color32::WHITE);
     let r = Rect::from_min_size(at, g.size() + vec2(12.0, 6.0));
-    ui.painter().rect_filled(r, CornerRadius::same(4), Color32::from_black_alpha(160));
+    ui.painter().rect_filled(r, corner(4), Color32::from_black_alpha(160));
     ui.painter().galley(r.min + vec2(6.0, 3.0), g, Color32::WHITE);
 }
 

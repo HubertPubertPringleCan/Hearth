@@ -10,10 +10,10 @@ use egui::{Key, Rect, TextEdit};
 fn level_meter(ui: &mut Ui, db: f32, gate: Option<f32>) {
     let frac = ((db + 80.0) / 70.0).clamp(0.0, 1.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(5), c_input());
+    ui.painter().rect_filled(r, corner(5), c_input());
     let on = gate.map_or(true, |g| db >= g);
     let fill = Rect::from_min_size(r.min, vec2(r.width() * frac, r.height()));
-    ui.painter().rect_filled(fill, CornerRadius::same(5), if on { C_GREEN } else { c_muted() });
+    ui.painter().rect_filled(fill, corner(5), if on { c_green() } else { c_muted() });
     if let Some(g) = gate {
         let gx = r.left() + r.width() * ((g + 80.0) / 70.0).clamp(0.0, 1.0);
         ui.painter().line_segment([egui::pos2(gx, r.top() - 2.0), egui::pos2(gx, r.bottom() + 2.0)], Stroke::new(2.0, c_accent()));
@@ -132,7 +132,7 @@ impl HearthApp {
                                 if st.web_pictures { " · pictures for web viewers" } else { "" }
                             ))
                             .size(12.0)
-                            .color(C_GREEN),
+                            .color(c_green()),
                         );
                         // Where the pictures go: screen -> encoder -> connection.
                         ui.label(
@@ -295,6 +295,9 @@ impl HearthApp {
             }
         });
         ui.add_space(12.0);
+        section_label(ui, "APP LOOK");
+        self.skin_cards(ui);
+        ui.add_space(12.0);
         section_label(ui, "WHAT OTHERS CHOSE");
         let mut changed = ui.checkbox(&mut self.settings.show_themes, "Show servers and conversations in their own look").changed();
         changed |= ui.checkbox(&mut self.settings.show_effects, "Moving backgrounds and effects").changed();
@@ -347,7 +350,7 @@ impl HearthApp {
         } else {
             format!("•••• •••• •••• {}", &self.settings.account[self.settings.account.len().saturating_sub(4)..])
         };
-        Frame::new().fill(c_main()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(12)).show(ui, |ui| {
+        Frame::new().fill(c_main()).corner_radius(corner(8)).inner_margin(Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(shown).monospace().size(20.0));
         });
@@ -416,7 +419,7 @@ impl HearthApp {
             Some(db) => level_meter(ui, db, Some(self.settings.gate_db)),
             None => level_meter(ui, -100.0, Some(self.settings.gate_db)),
         }
-        ui.label(RichText::new("Sound past the orange line is sent; quieter sound (background noise) isn't.").size(11.5).color(c_muted()));
+        ui.label(RichText::new("Sound past the coloured line is sent; quieter sound (background noise) isn't.").size(11.5).color(c_muted()));
         if let Some((_, Some(e))) = &engine_level {
             ui.label(RichText::new(e).color(C_LIVE));
         }
@@ -624,7 +627,7 @@ impl HearthApp {
         if let Some(t) = &self.screen_test {
             match t.lock().unwrap().as_ref() {
                 Some(Ok(m)) => {
-                    ui.label(RichText::new(format!("✔ {m}")).color(C_GREEN));
+                    ui.label(RichText::new(format!("✔ {m}")).color(c_green()));
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
