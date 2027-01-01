@@ -612,6 +612,8 @@ fn on_message(shared: &Arc<Mutex<Shared>>, msg: S2C, ctx: &egui::Context) {
         S2C::Guests { guests } => s.guests = Some(guests),
         S2C::Code { code, until, label } => s.new_code = Some(Ok((code, until, label))),
         S2C::CodeFailed { reason } => s.new_code = Some(Err(reason)),
+        // Only for `keeper`.
+        S2C::HostState { .. } => {}
         S2C::Addresses { addrs } => s.addrs = addrs.into_iter().filter(|a| crate::guests::clean_address(a).is_some()).take(12).collect(),
         S2C::Welcome { you, settings, channels, members, history, is_admin, emojis, .. } => {
             s.waiting = false;

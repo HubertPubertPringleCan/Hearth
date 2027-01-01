@@ -221,12 +221,16 @@ pub fn local_key_for(addr: &str) -> String {
 
 /// Stop the host on `port` (process `pid` if known) and make sure the port is free again.
 pub fn stop_port(port: u16, pid: Option<i32>) -> bool {
+    free_port(port, pid, false)
+}
+
+fn free_port(port: u16, pid: Option<i32>, updating: bool) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     if let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
         use std::io::Write;
         // Hosts up to 1.0.4 only know the bare request.
         let ask = match local_key(port) {
-            Some(key) => C2S::StopHost { key },
+            Some(key) => C2S::StopHost { key, updating },
             None => C2S::Shutdown,
         };
         let _ = s.write_all(&encode_json(&ask));
@@ -254,13 +258,22 @@ pub fn stop_port(port: u16, pid: Option<i32>) -> bool {
 
 /// Ask a host on this computer to shut down, and free its port.
 pub fn stop(cfg: &ServerConfig) {
+    stop_telling(cfg, false);
+}
+
+/// The same, telling the people on it that it comes right back.
+pub fn stop_for_update(cfg: &ServerConfig) {
+    stop_telling(cfg, true);
+}
+
+fn stop_telling(cfg: &ServerConfig, updating: bool) {
     let st = status(cfg);
     let port = st.as_ref().map(|s| s.port).unwrap_or(cfg.port);
     let pid = st
         .map(|s| s.pid as i32)
         .filter(|p| *p > 0)
         .or_else(|| std::fs::read_to_string(cfg.data_dir.join("server.pid")).ok().and_then(|p| p.trim().parse().ok()));
-    if stop_port(port, pid) {
+    if free_port(port, pid, updating) {
         let _ = std::fs::remove_file(cfg.data_dir.join("status.json"));
         let _ = std::fs::remove_file(cfg.data_dir.join("server.pid"));
     }
@@ -357,7 +370,7 @@ fn autostart_file(cfg: &ServerConfig) -> Option<PathBuf> {
     Some(crate::settings::config_base().ok()?.join("autostart").join(format!("hearth-host-{name}.desktop")))
 }
 
-fn unit_name(cfg: &ServerConfig) -> Option<String> {
+pub fn unit_name(cfg: &ServerConfig) -> Option<String> {
     let name: String = cfg
         .data_dir
         .file_name()?
@@ -372,7 +385,7 @@ fn unit_file(cfg: &ServerConfig) -> Option<PathBuf> {
     Some(crate::settings::config_base().ok()?.join("systemd").join("user").join(unit_name(cfg)?))
 }
 
-fn systemctl(args: &[&str]) -> Result<String, String> {
+pub fn systemctl(args: &[&str]) -> Result<String, String> {
     let out = Command::new("systemctl").arg("--user").args(args).stdin(Stdio::null()).output().map_err(|e| format!("systemctl: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -389,7 +402,7 @@ fn have_systemd() -> bool {
 }
 
 /// The copy of Hearth that background servers run.
-fn server_program() -> PathBuf {
+pub fn server_program() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("hearth").join("bin").join("hearth")
 }
 
@@ -402,7 +415,8 @@ pub fn refresh_server_program() -> Result<PathBuf, String> {
         (Ok(a), Ok(b)) => a.len() == b.len() && std::fs::read(&src).ok() == std::fs::read(&dst).ok(),
         _ => false,
     };
-    if same {
+    // Servers update on their own (`keeper`), so theirs may be the newer one.
+    if same || crate::keeper::keep_program() {
         return Ok(dst);
     }
     let dir = dst.parent().unwrap();
@@ -486,6 +500,7 @@ pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
                 let _ = systemctl(&["disable", &unit]);
                 let _ = std::fs::remove_file(&file);
                 let _ = systemctl(&["daemon-reload"]);
+                let _ = crate::keeper::set_timer();
             }
             return Ok(());
         }
@@ -511,7 +526,7 @@ pub fn set_autostart(enabled: bool, cfg: &ServerConfig) -> Result<(), String> {
         systemctl(&["daemon-reload"])?;
         systemctl(&["enable", &unit]).map_err(|e| format!("Couldn't set the server to start with the computer: {e}"))?;
         ensure_linger();
-        return Ok(());
+        return crate::keeper::set_timer();
     }
     let file = legacy.ok_or("No autostart folder")?;
     if !enabled {
@@ -547,6 +562,9 @@ pub fn upkeep_autostart(hosted: &[ServerConfig], first_time: bool) {
     }
     if any {
         if let Err(e) = refresh_server_program() {
+            crate::settings::log_line(&format!("hosting: {e}"));
+        }
+        if let Err(e) = crate::keeper::set_timer() {
             crate::settings::log_line(&format!("hosting: {e}"));
         }
     }

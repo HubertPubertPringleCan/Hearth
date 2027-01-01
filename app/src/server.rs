@@ -104,6 +104,8 @@ pub struct ServerConfig {
     pub upnp: bool,
     pub data_dir: PathBuf,
     pub access: Access,
+    /// Install new versions and restart by itself (see `keeper`).
+    pub auto_update: bool,
 }
 
 impl Default for ServerConfig {
@@ -116,6 +118,7 @@ impl Default for ServerConfig {
             upnp: false,
             data_dir: default_data_dir(),
             access: Access::PrivateNetwork,
+            auto_update: true,
         }
     }
 }
@@ -146,6 +149,8 @@ pub struct ServerStatus {
     /// It can answer the connection check's link itself (`netcheck`).
     #[serde(default)]
     pub checks: bool,
+    #[serde(default)]
+    pub version: String,
 }
 
 struct Upload {
@@ -962,6 +967,7 @@ fn write_status(cfg: &ServerConfig, public_ip: Option<String>, public_port: u16,
         access: cfg.access,
         public_port: Some(public_port),
         checks: true,
+        version: env!("CARGO_PKG_VERSION").into(),
     };
     if let Ok(s) = serde_json::to_string_pretty(&status) {
         let _ = fs::write(cfg.data_dir.join("status.json"), s);
@@ -1387,8 +1393,8 @@ fn serve(state: Arc<Mutex<State>>, r: Box<dyn Read + Send>, w: Box<dyn Write + S
     let (kind, body) = read_packet(&mut reader)?;
     sock.set_read_timeout(None)?;
     let hello = if kind == KIND_JSON { serde_json::from_slice::<C2S>(&body).ok() } else { None };
-    // Bare requests from this computer: to stop, or for a code.
-    if let Some(C2S::StopHost { key } | C2S::HostCode { key, .. }) = &hello {
+    // Bare requests from this computer: to stop, for a code, or how it's doing.
+    if let Some(C2S::StopHost { key, .. } | C2S::HostCode { key, .. } | C2S::HostState { key }) = &hello {
         let mut st = state.lock().unwrap();
         if !is_local || st.local_key.is_empty() || *key != st.local_key {
             return Ok(());
@@ -1398,9 +1404,15 @@ fn serve(state: Arc<Mutex<State>>, r: Box<dyn Read + Send>, w: Box<dyn Write + S
             drop(st);
             outbox.send(&answer);
             std::thread::sleep(Duration::from_millis(200));
+        } else if let Some(C2S::HostState { .. }) = &hello {
+            let in_call = st.conns.values().filter(|c| c.call.is_some() && !c.helper).count() as u32;
+            drop(st);
+            outbox.send(&S2C::HostState { version: env!("CARGO_PKG_VERSION").into(), in_call });
+            std::thread::sleep(Duration::from_millis(200));
         } else {
             drop(st);
-            shutdown(&state);
+            let updating = matches!(hello, Some(C2S::StopHost { updating: true, .. }));
+            shutdown(&state, if updating { "The server is updating. You'll be back in a moment." } else { "The host is shutting down." });
         }
         return Ok(());
     }
@@ -1464,9 +1476,9 @@ pub fn dispatch(state: &Arc<Mutex<State>>, id: u32, kind: u8, body: &[u8]) {
     }
 }
 
-fn shutdown(state: &Arc<Mutex<State>>) {
+fn shutdown(state: &Arc<Mutex<State>>, why: &str) {
     let st = state.lock().unwrap();
-    st.broadcast(&S2C::Notice { text: "The host is shutting down.".into() }, None);
+    st.broadcast(&S2C::Notice { text: why.into() }, None);
     let _ = fs::remove_file(st.cfg.data_dir.join("server.pid"));
     let _ = fs::remove_file(st.cfg.data_dir.join("status.json"));
     let (opened_at, port) = (st.opened_at, st.cfg.port);
@@ -1935,7 +1947,7 @@ fn on_message(state: &Arc<Mutex<State>>, id: u32, msg: C2S) {
             let local = st.conns.get(&id).map_or(false, |c| c.is_local);
             if is_admin && local {
                 drop(st);
-                shutdown(state);
+                shutdown(state, "The host is shutting down.");
             }
         }
         _ => {}

@@ -696,6 +696,7 @@ impl HearthApp {
         match std::env::var("HEARTH_OPEN").as_deref() {
             Ok("golive") => app.show_golive = true,
             Ok("settings") => app.show_settings = true,
+            Ok("server-settings") => app.host_edit = app.settings.hosted.first().map(|c| (0, c.clone(), true)),
             Ok("audio") => {
                 app.show_settings = true;
                 app.settings_tab = SettingsTab::Audio;

@@ -18,6 +18,7 @@ mod door;
 mod grab;
 mod guests;
 mod hosting;
+mod keeper;
 mod media;
 mod mesh;
 mod music;
@@ -55,6 +56,7 @@ fn usage() {
          \x20   --access WHERE             who can reach it: private (default), home or internet\n\
          hearth --invite [--data DIR] [--admin] [--hours N] [--label NAME]\n\
          \x20                              make a code at a running server\n\
+         hearth --update-servers        update the servers here that start with the computer\n\
          hearth --check-join CODE       find out why a server can't be reached (or an address)\n\
          hearth --check-host [--port N] [--data DIR] [--outside] [--address IP]\n\
          \x20                              can friends reach this computer without Tailscale?\n\
@@ -305,6 +307,11 @@ fn main() {
             // The launcher exits with code 2 when its start-up fails or is cancelled.
             std::process::exit(2);
         }
+        return;
+    }
+    // Run by a timer on computers that host servers.
+    if args.iter().any(|a| a == "--update-servers") {
+        keeper::run();
         return;
     }
     // Used by tools/publish.sh before a release goes out.

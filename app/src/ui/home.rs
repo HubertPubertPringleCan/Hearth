@@ -683,6 +683,14 @@ impl HearthApp {
                 }
                 ui.checkbox(&mut autostart, "Start this server when the computer starts")
                     .on_hover_text("It keeps running after you close Hearth or log out, and starts again by itself if it ever stops unexpectedly.");
+                ui.add_enabled_ui(autostart, |ui| {
+                    ui.checkbox(&mut cfg.auto_update, "Keep this server up to date by itself")
+                        .on_hover_text("Only installs versions signed by Hearth's maker. If the server doesn't start with a new one, the old one is put back.")
+                        .on_disabled_hover_text("Only for servers that start with the computer");
+                });
+                if let Some(v) = self.host_status.get(idx).and_then(|s| s.as_ref()).map(|s| s.version.as_str()).filter(|v| !v.is_empty()) {
+                    ui.label(RichText::new(format!("    It runs Hearth {v}. New versions go in when nobody is in a call.")).size(11.0).color(c_muted()));
+                }
                 ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(c_muted()));
                 let clash = self.settings.hosted.iter().enumerate().any(|(i, h)| i != idx && h.port == cfg.port);
                 if clash {

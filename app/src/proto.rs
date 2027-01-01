@@ -466,7 +466,14 @@ pub enum C2S {
     /// Make a code, asked by a program on the same computer (`key` is the server's `local.key`).
     HostCode { key: String, admin: bool, hours: u32, label: String },
     /// Stop the host, asked by the app on the same computer (`key` is the server's `local.key`).
-    StopHost { key: String },
+    /// (`updating`: it comes right back.)
+    StopHost {
+        key: String,
+        #[serde(default)]
+        updating: bool,
+    },
+    /// What `keeper` needs to know before it restarts the host (`key` is its `local.key`).
+    HostState { key: String },
     Ping { t: u64 },
 }
 
@@ -512,6 +519,8 @@ pub enum S2C {
     /// A new code, for `label`. It's shown this once. (`until` 0: an address code.)
     Code { code: String, until: u64, label: String },
     CodeFailed { reason: String },
+    /// The host's version, and how many people are in calls.
+    HostState { version: String, in_call: u32 },
     /// On the guest list, but an admin has to say yes first.
     Waiting,
     /// Every address this server can be reached at.

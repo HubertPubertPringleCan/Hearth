@@ -15,6 +15,12 @@ chmod +x Hearth-Linux-x86_64.AppImage
 
 Linux only for now. There are no Windows or macOS builds.
 
+## Servers update themselves
+
+A server that starts with the computer also keeps itself up to date, with Hearth closed and nobody signed in. Every 15 minutes the computer looks for a new signed version and installs it, then restarts the server once nobody is in a call. Someone alone in a call doesn't hold it up between 4 and 6 in the morning. Everyone's app reconnects by itself. If the server doesn't start with the new version, the old one is put back and that version isn't tried again.
+
+It needs systemd, which almost every Linux desktop has. To turn it off, open the server's ⚙ Settings and untick **Keep this server up to date by itself**. Servers on 1.0.9 or older need Hearth updated and opened once on their computer first. To see what it did: `journalctl --user -u hearth-update`.
+
 ## Updates are signed
 
 From 1.0.5 on, Hearth only installs updates signed with a key that stays on its maker's computer. GitHub builds each version but doesn't have the key, so someone who breaks into the GitHub account can't push an update to you. The first download still has to be trusted, so get it from this page.
