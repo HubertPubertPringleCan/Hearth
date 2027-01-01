@@ -82,7 +82,7 @@ impl HearthApp {
                         });
                     }
                     Some(c) if !c.gstreamer => {
-                        ui.label(RichText::new("GStreamer isn't installed, so screen sharing can't start.").color(C_LIVE));
+                        ui.label(RichText::new("GStreamer isn't installed, so screen sharing can't start.").color(c_live()));
                     }
                     Some(c) => {
                         let auto_label = c.encoders.first().map(|e| format!("Automatic ({})", e.label())).unwrap_or("Automatic".into());
@@ -99,7 +99,7 @@ impl HearthApp {
                                 }
                             });
                         if c.encoders.is_empty() {
-                            ui.label(RichText::new("No working video encoder was found.").color(C_LIVE));
+                            ui.label(RichText::new("No working video encoder was found.").color(c_live()));
                         }
                     }
                 }
@@ -176,7 +176,7 @@ impl HearthApp {
                             self.settings.save();
                             self.show_golive = false;
                         }
-                        if ui.add(colored_button("Stop sharing", C_LIVE).min_size(vec2(120.0, 32.0))).clicked() {
+                        if ui.add(colored_button("Stop sharing", c_live()).min_size(vec2(120.0, 32.0))).clicked() {
                             if let Some(s) = self.share.take() {
                                 s.stop();
                             }
@@ -421,7 +421,7 @@ impl HearthApp {
         }
         ui.label(RichText::new("Sound past the coloured line is sent; quieter sound (background noise) isn't.").size(11.5).color(c_muted()));
         if let Some((_, Some(e))) = &engine_level {
-            ui.label(RichText::new(e).color(C_LIVE));
+            ui.label(RichText::new(e).color(c_live()));
         }
         ui.horizontal(|ui| {
             let label = if testing_mic { "⏹ Stop test" } else { "🎤 Test microphone" };
@@ -505,7 +505,7 @@ impl HearthApp {
             }
         });
         if let Some(e) = &self.audio_test_error {
-            ui.label(RichText::new(e).color(C_LIVE));
+            ui.label(RichText::new(e).color(c_live()));
         }
         if media::sound_needs_host() {
             ui.label(
@@ -597,7 +597,7 @@ impl HearthApp {
             }
             Some(c) => {
                 if !c.gstreamer {
-                    ui.label(RichText::new("GStreamer isn't installed: screen sharing and voice need it.").color(C_LIVE));
+                    ui.label(RichText::new("GStreamer isn't installed: screen sharing and voice need it.").color(c_live()));
                 }
                 ui.label(format!(
                     "Encoders: {}",
@@ -630,7 +630,7 @@ impl HearthApp {
                     ui.label(RichText::new(format!("✔ {m}")).color(c_green()));
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                    ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
                 }
                 None => {}
             }

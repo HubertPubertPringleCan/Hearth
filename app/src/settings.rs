@@ -215,6 +215,8 @@ pub struct Settings {
     /// How the app itself looks (a name in `ui::skins`), and another accent colour for it.
     pub app_skin: String,
     pub app_accent: Option<[u8; 3]>,
+    /// The Classic look as it was changed.
+    pub classic: crate::ui::classic::Classic,
     /// Backgrounds may move, and servers may have a look of their own.
     pub show_effects: bool,
     pub show_themes: bool,
@@ -308,6 +310,7 @@ impl Default for Settings {
             recent_emojis: Vec::new(),
             app_skin: crate::ui::SKIN_DEFAULT.into(),
             app_accent: None,
+            classic: Default::default(),
             show_effects: true,
             show_themes: true,
             stay_connected: true,
@@ -368,9 +371,9 @@ fn path() -> PathBuf {
 }
 
 /// The settings that go with the account.
-const PERSONAL: [&str; 26] = [
+const PERSONAL: [&str; 27] = [
     "camera", "noise", "profile", "quality", "share_sound", "remember_screen", "show_preview", "gate_db", "out_volume", "voice_volumes", "stream_volumes", "stream", "notify",
-    "notify_sound", "cues", "cue_volume", "cue_choices", "music_volume", "emojis", "recent_emojis", "app_skin", "app_accent", "show_effects", "show_themes", "sounds", "sound_volume",
+    "notify_sound", "cues", "cue_volume", "cue_choices", "music_volume", "emojis", "recent_emojis", "app_skin", "app_accent", "classic", "show_effects", "show_themes", "sounds", "sound_volume",
 ];
 /// Folders that go with the account.
 const FOLDERS: [&str; 2] = ["sounds", "dm"];

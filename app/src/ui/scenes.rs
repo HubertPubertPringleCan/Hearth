@@ -7,6 +7,10 @@ uniform float u_time;
 uniform vec2 u_mouse;
 uniform vec3 u_click;
 uniform float u_aspect;
+// What can be played with (see `toys`): place, size, hover; speed, seed, act.
+uniform vec4 u_toy[24];
+uniform vec4 u_toy2[24];
+uniform float u_count;
 in vec2 v_pos;
 out vec4 out_color;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -57,47 +61,55 @@ vec3 scene(vec2 p) {
         g += 0.22 * exp(-d * 46.0) + 0.05 * sin(d * 90.0 - q.x * 6.0 + t * 0.6) * exp(-d * 9.0);
         c = mix(c, g, smoothstep(-0.001, 0.002, d));
     }
-    vec2 m = wide(u_mouse);
-    for (int i = 0; i < 16; i++) {
-        float k = float(i) + 1.0;
-        float r = 0.014 + 0.05 * pow(hash(vec2(k, 3.1)), 2.5);
-        float way = fract(t * (0.014 + 0.02 * hash(vec2(k, 7.7))) + hash(vec2(k, 1.9)));
-        vec2 b = vec2(hash(vec2(k, 5.3)) * u_aspect + 0.03 * sin(t * 0.7 + k), 1.1 - way * 1.25);
-        vec2 off = b - m;
-        b += normalize(off + 1e-4) * 0.07 * exp(-length(off) * 7.0);
-        vec2 e = (q - b) / r;
-        float d = length(e);
+    for (int i = 0; i < 24; i++) {
+        if (float(i) >= u_count) break;
+        vec4 b = u_toy[i], m = u_toy2[i];
+        vec2 o = q - b.xy;
+        if (length(o) > b.z * 2.6) continue;
+        float pop = m.w;
+        // Drawn out along the way it's going, and never quite round.
+        float fast = length(m.xy), pull = clamp(fast * 0.35, 0.0, 0.28);
+        vec2 dir = fast > 0.001 ? m.xy / fast : vec2(0.0, 1.0);
+        float along = dot(o, dir);
+        o += dir * along * (1.0 / (1.0 + pull) - 1.0) + (o - dir * along) * pull * 0.5;
+        float a = atan(o.y, o.x);
+        float r = b.z * (1.0 + 0.03 * sin(a * 2.0 + t * 2.1 + m.z * 9.0) + 0.05 * b.w * sin(a * 3.0 - t * 6.0) + 0.3 * pop);
+        vec2 e = o / r;
+        float d = length(e), there = (1.0 - pop) * (1.0 - pop);
         if (d < 1.0) {
-            vec3 film = 0.5 + 0.5 * cos(6.283 * (vec3(0.0, 0.33, 0.67) + d * 0.9 + e.y * 0.25 + t * 0.06));
-            c = mix(c, film * 0.5 + 0.5, pow(d, 5.0) * 0.72 * smoothstep(1.0, 0.95, d) + 0.05);
-            c += 0.95 * exp(-dot(e - vec2(-0.36, -0.44), e - vec2(-0.36, -0.44)) * 24.0);
-            c += 0.28 * exp(-dot(e - vec2(0.34, 0.50), e - vec2(0.34, 0.50)) * 11.0);
+            vec3 film = 0.5 + 0.5 * cos(6.283 * (vec3(0.0, 0.33, 0.67) + d * 0.9 + e.y * 0.25 + t * 0.06 + m.z));
+            c = mix(c, film * 0.5 + 0.5, (pow(d, 5.0) * (0.72 + 0.25 * b.w) * smoothstep(1.0, 0.95, d) + 0.05 + 0.08 * b.w) * there);
+            c += 0.95 * there * exp(-dot(e - vec2(-0.36, -0.44), e - vec2(-0.36, -0.44)) * 24.0);
+            c += 0.28 * there * exp(-dot(e - vec2(0.34, 0.50), e - vec2(0.34, 0.50)) * 11.0);
+        }
+        if (pop > 0.0) {
+            // Droplets fly off all around.
+            float part = 6.2832 / 14.0, k = floor(a / part);
+            float way = (k + 0.5) * part, far = b.z * (1.0 + pop * (0.7 + 0.6 * hash(vec2(k, m.z))));
+            vec2 drop = (q - b.xy - vec2(cos(way), sin(way) + pop * pop * 0.5) * far) / (b.z * 0.11 * (1.0 - pop * 0.6) + 0.001);
+            c = mix(c, vec3(1.0), smoothstep(1.0, 0.5, length(drop)) * (1.0 - pop));
         }
     }
     return c + ring(q, 0.5, 2200.0) * 0.35;
 }
 "#;
 
-/// Liquid Glass: bright silk in slow motion, for the glass in front to bend.
+/// Liquid Glass: a quiet wallpaper of soft blue sheets. The glass in front is what matters.
 pub const LIQUID: &str = r#"
 vec3 scene(vec2 p) {
     vec2 q = wide(p);
-    vec2 cq = wide(u_click.xy);
-    q += normalize(q - cq + 1e-4) * (ring(q, 0.6, 260.0) * 0.035);
-    vec2 off = q - wide(u_mouse);
-    q -= off * 0.16 * exp(-dot(off, off) * 9.0);
-    float t = u_time * 0.10;
-    vec2 w = q * 1.25;
-    w += 0.55 * vec2(sin(w.y * 1.9 + t * 2.1), cos(w.x * 1.6 - t * 1.7));
-    w += 0.30 * vec2(sin(w.y * 3.3 - t * 2.6 + 1.0), cos(w.x * 2.9 + t * 2.2));
-    vec3 c = mix(vec3(0.05, 0.10, 0.42), vec3(0.16, 0.05, 0.38), smoothstep(-0.5, 1.5, w.x));
-    c = mix(c, vec3(0.05, 0.52, 0.95), smoothstep(0.35, 1.0, sin(w.x * 2.1 + w.y * 1.1) * 0.5 + 0.5));
-    c = mix(c, vec3(0.78, 0.16, 0.72), smoothstep(0.50, 1.0, sin(w.y * 2.4 - w.x * 0.8 + 1.7) * 0.5 + 0.5) * 0.9);
-    c = mix(c, vec3(1.0, 0.50, 0.25), smoothstep(0.70, 1.0, sin(w.x * 1.7 - w.y * 2.2 + 4.0) * 0.5 + 0.5) * 0.85);
-    float fold = sin(w.x * 7.0 + w.y * 5.0 + sin(w.y * 3.0) * 1.5);
-    c *= 0.84 + 0.22 * fold;
-    c += vec3(0.75, 0.85, 1.0) * pow(max(fold, 0.0), 14.0) * 0.28;
-    return c;
+    float t = u_time * 0.05;
+    vec3 c = mix(vec3(0.16, 0.25, 0.40), vec3(0.09, 0.13, 0.24), p.y);
+    for (int i = 0; i < 4; i++) {
+        float k = float(i);
+        float y = 0.10 + 0.24 * k + (0.13 - 0.02 * k) * sin(q.x * (1.3 + 0.25 * k) + t * (1.0 - 0.3 * k) + k * 2.1) + 0.04 * sin(q.x * 2.7 - t * 1.3 + k);
+        float d = p.y - y;
+        vec3 sheet = mix(vec3(0.33, 0.56, 0.76), vec3(0.27, 0.31, 0.56), k / 3.0);
+        c = mix(c, sheet, smoothstep(0.0, 0.006, d) * exp(-max(d, 0.0) * 4.5) * 0.55);
+    }
+    // A little warmth in one corner.
+    vec2 w = q - vec2(u_aspect * 0.9, 0.95);
+    return mix(c, vec3(0.55, 0.42, 0.52), 0.35 * exp(-dot(w, w) * 2.2));
 }
 "#;
 
@@ -133,8 +145,8 @@ vec3 scene(vec2 p) {
 }
 "#;
 
-/// Retro 95: a sky of large pixels in few colours, with little windows floating by, in jerks as
-/// computers then managed.
+/// Retro 95: a sky of large pixels in few colours, with mail flying by, in jerks as computers
+/// then managed.
 pub const RETRO: &str = r#"
 float bayer(vec2 g) {
     ivec2 i = ivec2(mod(g, 4.0));
@@ -150,19 +162,47 @@ vec3 scene(vec2 p) {
     float f = fbm(vec2(q.x * 2.2 - t * 0.03, q.y * 4.6));
     c = mix(c, vec3(0.80, 0.90, 0.98), step(d, smoothstep(0.44, 0.60, f)));
     c = mix(c, vec3(1.0), step(d, smoothstep(0.54, 0.70, f)));
-    for (int i = 0; i < 5; i++) {
-        float k = float(i) + 1.0;
-        float way = fract(t * (0.010 + 0.008 * hash(vec2(k, 1.0))) + hash(vec2(k, 8.0)));
-        vec2 size = floor(vec2(20.0 + 16.0 * hash(vec2(k, 2.0)), 15.0 + 9.0 * hash(vec2(k, 3.0))));
-        vec2 at = floor(vec2(way * (u_aspect * N + 60.0) - 45.0, (0.08 + 0.17 * k + 0.02 * sin(t * 0.8 + k)) * N));
-        vec2 w = g - at;
-        if (w.x >= 0.0 && w.y >= 0.0 && w.x < size.x && w.y < size.y) {
-            c = vec3(0.78);
-            if (w.x < 1.0 || w.y < 1.0) c = vec3(1.0);
-            if (w.x >= size.x - 1.0 || w.y >= size.y - 1.0) c = vec3(0.35);
-            if (w.y >= 2.0 && w.y < 5.0 && w.x >= 2.0 && w.x < size.x - 2.0) c = mix(vec3(0.0, 0.0, 0.5), vec3(0.06, 0.52, 0.82), w.x / size.x);
-            if (w.y >= 7.0 && w.y < size.y - 2.0 && w.x >= 2.0 && w.x < size.x - 2.0) c = vec3(1.0);
-            if (w.y >= 8.0 && mod(w.y, 2.0) < 1.0 && w.y < size.y - 3.0 && w.x >= 3.0 && w.x < 4.0 + floor(hash(vec2(k, w.y)) * (size.x - 8.0))) c = vec3(0.5);
+    for (int i = 0; i < 24; i++) {
+        if (float(i) >= u_count) break;
+        vec4 b = u_toy[i], m = u_toy2[i];
+        // Every letter is 22 by 14 pixels, its wings and flap stick out.
+        vec2 w = g - floor(b.xy * N) + vec2(11.0, 7.0);
+        if (w.x < -11.0 || w.x > 33.0 || w.y < -13.0 || w.y > 22.0) continue;
+        vec3 ink = b.w > 0.5 ? vec3(0.0, 0.0, 0.7) : vec3(0.15, 0.15, 0.25), paper = b.w > 0.5 ? vec3(1.0, 1.0, 0.72) : vec3(1.0, 1.0, 0.94);
+        bool inside = w.x >= 0.0 && w.x < 22.0;
+        float side = w.x < 11.0 ? w.x : 21.0 - w.x;
+        // Wings, up and down; folded while it's open.
+        float beat = mod(floor(t * 8.0) + floor(m.z * 8.0), 4.0);
+        float up = m.w > 0.0 ? -0.4 : beat < 1.0 ? 1.0 : beat < 2.0 ? 0.3 : beat < 3.0 ? -0.5 : 0.3;
+        float out_ = -1.0 - side;
+        if (out_ >= 0.0 && out_ < 9.0) {
+            float mid = floor(5.0 - up * out_ * 0.9), thick = 4.0 - floor(out_ * 0.45);
+            float wy = w.y - mid;
+            if (abs(wy) <= thick) c = abs(wy) >= thick || out_ > 7.0 ? ink : mod(out_, 3.0) < 1.0 && wy > 0.0 ? vec3(0.72, 0.82, 0.95) : vec3(1.0);
+        }
+        float fold = floor(side * 0.72);
+        float lift = floor(m.w * 8.0);
+        if (inside && lift > 0.0 && w.y < 0.0) {
+            // The flap stands up, and the letter comes out in front of it.
+            if (-w.y <= min(fold, lift)) c = -w.y >= min(fold, lift) ? ink : vec3(0.86, 0.84, 0.74);
+        }
+        if (inside && lift > 0.0 && side >= 3.0 && w.y >= -lift - 2.0 && w.y < 5.0) {
+            c = vec3(1.0);
+            if (side < 4.0 || w.y < -lift - 1.0) c = ink;
+            else if (mod(w.y + lift, 2.0) < 1.0 && side >= 5.0) c = vec3(0.45, 0.55, 0.8);
+        }
+        if (inside && w.y >= 0.0 && w.y < 14.0) {
+            bool edge = w.x < 1.0 || w.x > 20.0 || w.y > 12.0;
+            if (lift > 0.0) {
+                // Seen from the front: open at the top.
+                if (w.y >= fold) c = edge || w.y < fold + 1.0 ? ink : paper;
+            } else {
+                c = paper;
+                if (edge || w.y < 1.0 || w.y == fold) c = ink;
+                else if (w.y < fold) c = mix(paper, vec3(0.80, 0.80, 0.86), 0.5);
+                // Sealed.
+                if (side >= 9.0 && w.y >= 6.0 && w.y < 10.0) c = vec3(0.85, 0.10, 0.12);
+            }
         }
     }
     vec2 b = abs(g - floor(wide(u_click.xy) * N));
@@ -172,23 +212,30 @@ vec3 scene(vec2 p) {
 }
 "#;
 
-/// Lava Lamp: warm wax rising and sinking. It leans towards the pointer.
+/// Lava Lamp: warm wax rising and sinking.
 pub const LAVA: &str = r#"
 vec3 scene(vec2 p) {
     vec2 q = wide(p);
     float t = u_time, f = 0.0, heat = 0.0;
-    for (int i = 0; i < 11; i++) {
-        float k = float(i) + 1.0;
-        float r = 0.055 + 0.075 * hash(vec2(k, 2.2));
-        vec2 b = vec2((k - 0.5) / 11.0 * u_aspect + 0.07 * sin(t * 0.13 * (1.0 + hash(vec2(k, 6.0))) + k * 2.0), 0.5 + 0.62 * sin(t * (0.07 + 0.07 * hash(vec2(k, 4.0))) + k * 1.9));
-        vec2 m = wide(u_mouse) - b;
-        b += m * 0.22 * exp(-dot(m, m) * 7.0);
-        vec2 e = q - b;
-        e.y *= 0.82 + 0.12 * sin(t * 0.5 + k);
-        float v = r * r / (dot(e, e) + 0.0006);
+    float touched = 0.0;
+    for (int i = 0; i < 24; i++) {
+        if (float(i) >= u_count) break;
+        vec4 b = u_toy[i], m = u_toy2[i];
+        vec2 e = q - b.xy;
+        float fast = length(m.xy), pull = clamp(fast * 0.5, 0.0, 0.35);
+        vec2 dir = fast > 0.001 ? m.xy / fast : vec2(0.0, 1.0);
+        float along = dot(e, dir);
+        e += dir * along * (1.0 / (1.0 + pull) - 1.0) + (e - dir * along) * pull * 0.6;
+        float a = atan(e.y, e.x);
+        float r = b.z * (1.0 + 0.05 * sin(a * 2.0 + t * 0.6 + m.z * 9.0) + b.w * 0.06 * sin(a * 3.0 + t * 5.0));
+        float v = r * r / (dot(e, e) + 0.0004);
+        // (Far away it counts for nothing, or many small ones would fill the lamp.)
+        v *= smoothstep(9.0, 2.0, length(e) / b.z);
         f += v;
-        heat += v * (b.y + 0.25 * hash(vec2(k, 9.0)));
+        heat += v * (b.y + 0.25 * m.z);
+        touched += v * b.w;
     }
+    touched = clamp(touched / max(f, 0.01), 0.0, 1.0);
     // Wax rises on the sides: the lamp's ends are always warm.
     f += 0.9 * exp(-(1.0 - p.y) * 15.0 - 0.6 * sin(q.x * 3.0 + t * 0.3)) + 0.5 * exp(-p.y * 20.0);
     f += ring(q, 0.45, 500.0) * 0.6;
@@ -196,6 +243,7 @@ vec3 scene(vec2 p) {
     vec3 bg = mix(vec3(0.20, 0.04, 0.26), vec3(0.44, 0.07, 0.20), p.y) * (1.0 + 0.15 * sin(q.x * 2.0 + t * 0.1));
     vec3 wax = mix(vec3(0.95, 0.20, 0.42), vec3(1.0, 0.66, 0.16), heat);
     wax = mix(wax * 0.82, wax * 1.12, smoothstep(1.0, 2.6, f));
+    wax += vec3(0.25, 0.18, 0.08) * touched;
     wax += vec3(1.0, 0.8, 0.5) * 0.20 * smoothstep(1.28, 1.02, f);
     bg += vec3(0.85, 0.18, 0.10) * smoothstep(0.25, 1.0, f) * 0.32;
     return mix(bg, wax, smoothstep(0.985, 1.03, f));
@@ -249,8 +297,6 @@ void main() {
         float a = atan(p.y * hs.x, p.x * hs.y);
         hs += u * (1.3 * u_hover * sin(a * 3.0 + u_time * 5.0) + 2.6 * sin(u_hover * 9.4) * (1.0 - u_hover) + 1.5 * u_hover - 2.5 * u_press);
     }
-#elif STYLE == 2
-    if (button) hs += u * (1.6 * u_hover - 2.4 * u_press);
 #elif STYLE != 4
     if (button) hs -= u * 1.0 * u_press;
 #endif
@@ -306,32 +352,23 @@ void main() {
     if (card) shade = 0.30 * exp(-max(d - u, 0.0) / (u * 5.0));
     if (button) { shade = 0.55 * u_hover * exp(-max(d, 0.0) / (u * 3.5)); }
 #elif STYLE == 2
-    float bezel = button || row ? min(hs.y, u * 13.0) : u * 20.0;
-    float e = clamp(1.0 + d / bezel, 0.0, 1.0);
-    float lens = e * e * e * bezel * (button ? 1.7 : 2.4);
-    vec2 bend = -n * lens - p * 0.16 * u_hover * float(button) + n * ripple * u * 14.0;
-    float lod = page ? 3.6 : card || title ? 2.3 : 1.6;
-    if (page) bend = vec2(0.0);
-    lod = mix(lod, 0.6, e * float(!page));
-    // Glass splits colours where it bends light most.
-    c.r = behind(px + bend * 0.84, lod).r;
-    c.g = behind(px + bend, lod).g;
-    c.b = behind(px + bend * 1.18, lod).b;
-    float dark = is(7.0) ? 0.58 : page ? 0.64 : card || title ? 0.54 : field ? 0.66 : 0.42;
-    c = mix(c, tint, vivid ? 0.80 : dark * (1.0 - 0.35 * e));
-    if (vivid) c = c * (1.0 - 0.06 * u_hover) + 0.05 * u_hover;
-    else if (button || row) c += 0.07 + 0.10 * u_hover;
-    c += 0.05 * near * (vivid ? 0.6 : 1.0 + u_hover);
+    // Only the rim of the glass is curved: that's where it bends what's behind, a little.
+    float bezel = min(min(hs.x, hs.y), u * (button || row || field ? 8.0 : 14.0));
+    float e = page ? 0.0 : clamp(1.0 + d / bezel, 0.0, 1.0);
+    vec2 bend = -n * e * e * e * bezel * 1.3;
+    c = behind(px + bend, page ? 4.0 : mix(card || title ? 3.4 : 2.6, 1.2, e));
+    float dark = is(7.0) ? 0.58 : page ? 0.54 : card || title ? 0.42 : field ? 0.58 : 0.26;
+    c = mix(c, tint, vivid ? 0.90 : dark);
+    if (button || row) c += (vivid ? 0.0 : 0.055) + 0.05 * u_hover - 0.05 * u_press;
     if (!page) {
-        // The rim catches the light where it faces the pointer, and a little opposite it.
-        float f = dot(n, normalize(to_mouse + vec2(0.01, -u * 60.0)));
-        float rim = smoothstep(u * 1.3, 0.0, abs(d + u * 0.8));
-        c += rim * (0.16 + 0.60 * pow(abs(f), 3.0) * (f > 0.0 ? 1.0 : 0.55));
-        c += 0.10 * smoothstep(-bezel * 0.5, 0.0, d) * max(-n.y, 0.0);
+        // A hairline of light from the top left, and a fainter one opposite.
+        float f = dot(n, normalize(vec2(-0.55, -1.0)));
+        float rim = smoothstep(u * 0.9, 0.0, abs(d + u * 0.6));
+        c += rim * (0.09 + 0.26 * max(f, 0.0) + 0.12 * max(-f, 0.0)) * (vivid ? 0.7 : 1.0);
     }
-    c += ripple * 0.25;
-    if (field) c += u_glow.rgb * 0.5 * u_hover * smoothstep(-u * 3.0, 0.0, d);
-    if (!page) shade = (card ? 0.34 : 0.16) * exp(-max(d, 0.0) / (u * 7.0));
+    if (field) c += u_glow.rgb * 0.45 * u_hover * smoothstep(-u * 2.0, 0.0, d);
+    if (card) shade = 0.20 * exp(-max(d, 0.0) / (u * 8.0));
+    else if (button) shade = 0.10 * exp(-max(d, 0.0) / (u * 3.0));
 #elif STYLE == 3
     vec3 b = behind(px, 4.5);
     float ang = atan(p.y, p.x);

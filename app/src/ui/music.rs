@@ -314,7 +314,7 @@ impl HearthApp {
             }
         });
         if let Some(e) = self.music_win.error.clone().or((!s.error.is_empty()).then(|| s.error.clone())) {
-            ui.add(egui::Label::new(emoji::person_text(e, 12.0).color(C_LIVE)).wrap());
+            ui.add(egui::Label::new(emoji::person_text(e, 12.0).color(c_live())).wrap());
         }
         if !s.busy.is_empty() {
             ui.horizontal(|ui| {

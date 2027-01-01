@@ -55,7 +55,7 @@ fn chat_row(app: &mut HearthApp, ui: &mut Ui, c: &Chat, selected: bool) -> egui:
 
 /// A red count.
 pub(super) fn badge(ui: &Ui, at: egui::Pos2, n: u32) {
-    ui.painter().circle_filled(at, 9.0, C_LIVE);
+    ui.painter().circle_filled(at, 9.0, c_live());
     ui.painter().text(at, Align2::CENTER_CENTER, n.min(99).to_string(), FontId::proportional(10.5), Color32::WHITE);
 }
 
@@ -122,7 +122,7 @@ impl HearthApp {
             }
             ui.menu_button("Delete conversation…", |ui| {
                 ui.label("Its messages and files on this computer are gone for good.");
-                if ui.add(colored_button("Delete", C_LIVE)).clicked() {
+                if ui.add(colored_button("Delete", c_live())).clicked() {
                     if self.open_dm().as_deref() == Some(&c.id) {
                         self.disconnect();
                         self.open_messages();
@@ -176,7 +176,7 @@ impl HearthApp {
                     ui.label(RichText::new(format!("✔ {t}")).color(c_green()));
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                    ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
                 }
                 None => {}
             }
@@ -305,10 +305,10 @@ impl HearthApp {
                     self.view = MainView::Text;
                 }
                 if self.my_call.is_none() {
-                    if ui.add_enabled(c.link != Link::Away, colored_button("✆ Call", C_GO)).on_disabled_hover_text("They aren't reachable right now").clicked() {
+                    if ui.add_enabled(c.link != Link::Away, colored_button("✆ Call", c_go())).on_disabled_hover_text("They aren't reachable right now").clicked() {
                         self.join_call(&client, dm::CHANNEL);
                     }
-                } else if self.view == MainView::Text && ui.add(colored_button("Back to the call", C_GO)).clicked() {
+                } else if self.view == MainView::Text && ui.add(colored_button("Back to the call", c_go())).clicked() {
                     self.view = MainView::Call(dm::CHANNEL);
                 }
                 if c.pending > 0 && c.link == Link::Away {
@@ -338,7 +338,7 @@ impl HearthApp {
                     self.avatar(ui, &c.profile, 40.0, 0.6);
                     ui.label(person_text(format!("{} is calling", c.profile.name), 16.0).strong());
                     ui.add_space(12.0);
-                    answer = ui.add(colored_button("✆ Answer", C_GO).min_size(vec2(90.0, 32.0))).clicked();
+                    answer = ui.add(colored_button("✆ Answer", c_go()).min_size(vec2(90.0, 32.0))).clicked();
                     no = ui.add(egui::Button::new("Not now").min_size(vec2(0.0, 32.0))).clicked();
                 });
             });

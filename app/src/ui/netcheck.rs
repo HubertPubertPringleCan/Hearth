@@ -54,7 +54,7 @@ fn look_of(l: Level) -> (&'static str, Color32) {
         Level::Good => ("✔", c_green()),
         Level::Note => ("•", c_muted()),
         Level::Warn => ("⚠", c_accent()),
-        Level::Bad => ("✖", C_LIVE),
+        Level::Bad => ("✖", c_live()),
     }
 }
 
@@ -246,7 +246,7 @@ impl HearthApp {
             }
         });
         if w.text_error {
-            ui.label(RichText::new("✖ That isn't a whole server code or an address. Copy all of what your friend sent.").color(C_LIVE).size(12.5));
+            ui.label(RichText::new("✖ That isn't a whole server code or an address. Copy all of what your friend sent.").color(c_live()).size(12.5));
         }
         match &w.joined {
             Some(f) => show_findings(ui, f),

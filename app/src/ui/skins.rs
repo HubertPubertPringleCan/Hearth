@@ -38,10 +38,10 @@ pub const SKINS: &[Skin] = &[
     Skin {
         id: "liquid",
         name: "Liquid Glass",
-        about: "Clear glass that bends the colours flowing behind it",
-        base: Some([0x12, 0x16, 0x2a]),
-        accent: Some([0x2b, 0x86, 0xf2]),
-        gradient: Some([[0x1a, 0x2c, 0x7a], [0x5a, 0x1c, 0x62]]),
+        about: "Quiet, clear glass over soft blue",
+        base: Some([0x1b, 0x1f, 0x2a]),
+        accent: Some([0x0a, 0x7c, 0xf5]),
+        gradient: Some([[0x2a, 0x40, 0x66], [0x17, 0x21, 0x3d]]),
         round: 1.8,
         style: Some(Style::Liquid),
     },
@@ -75,7 +75,7 @@ pub const SKINS: &[Skin] = &[
         round: 2.0,
         style: Some(Style::Lava),
     },
-    Skin { id: "classic", name: "Classic", about: "Plain and dark, as Hearth always was", base: None, accent: None, gradient: None, round: 1.0, style: None },
+    Skin { id: "classic", name: "Classic", about: "Plain and dark, or whatever you make of it", base: None, accent: None, gradient: None, round: 1.0, style: None },
 ];
 
 /// A skin by its name in the settings (the usual one, if a newer Hearth wrote something else there).
@@ -103,6 +103,9 @@ impl Skin {
 }
 
 pub fn theme_of(s: &Settings, works: bool) -> Theme {
+    if skin(&s.app_skin).style.is_none() {
+        return s.classic.theme(s.app_accent);
+    }
     let t = skin(&s.app_skin).theme(s.app_accent);
     Theme { styled: t.styled && works, ..t }
 }
@@ -112,6 +115,9 @@ pub fn theme_of(s: &Settings, works: bool) -> Theme {
 pub fn over_skin(look: Look, s: &Settings, works: bool) -> Look {
     if look.base.is_some() || look.has_background() || effects::known(&look.effect) {
         return look;
+    }
+    if skin(&s.app_skin).style.is_none() {
+        return s.classic.background(look.accent);
     }
     skin(&s.app_skin).look(look.accent.or(s.app_accent), works)
 }
@@ -125,11 +131,12 @@ impl HearthApp {
             self.settings.app_accent = None;
         }
         self.show_skin();
+        self.apply_sizes(ctx);
         self.settings.save();
         ctx.request_repaint();
     }
 
-    fn show_skin(&self) {
+    pub(super) fn show_skin(&self) {
         theme_of(&self.settings, self.material.works()).set_skin();
     }
 
@@ -143,6 +150,27 @@ impl HearthApp {
         skin(&self.settings.app_skin).style.filter(|_| theme().styled && theme().over_background)
     }
 
+    /// A letter that was caught in the Retro 95 sky.
+    pub(super) fn letter_window(&mut self, ctx: &egui::Context) {
+        let Some(n) = self.letter else { return };
+        let (title, text) = toys::LETTERS[n % toys::LETTERS.len()];
+        let mut open = self.style_now() == Some(Style::Retro);
+        let mut close = false;
+        egui::Window::new("You've got mail!").id(egui::Id::unique("letter")).open(&mut open).collapsible(false).resizable(false).default_width(320.0).pivot(Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+            ui.set_width(300.0);
+            ui.label(RichText::new("From: Hearth").size(12.0).color(c_muted()));
+            ui.label(RichText::new(title).size(16.0).strong());
+            ui.add_space(6.0);
+            ui.label(text);
+            ui.add_space(10.0);
+            close = ui.button("OK").clicked();
+        });
+        if close || !open {
+            self.letter = None;
+            self.material.letter_read();
+        }
+    }
+
     /// The skins as moving pictures, in Settings → Appearance.
     pub(super) fn skin_cards(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -152,7 +180,7 @@ impl HearthApp {
             ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
             for s in SKINS {
                 let on = s.id == skin(&self.settings.app_skin).id;
-                let t = s.theme(if on { self.settings.app_accent } else { None });
+                let t = if s.style.is_none() { self.settings.classic.theme(None) } else { s.theme(if on { self.settings.app_accent } else { None }) };
                 let (rect, resp) = ui.allocate_exact_size(vec2(188.0, 118.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, s.name));
                 let pic = Rect::from_min_size(rect.min, vec2(rect.width(), 94.0));
@@ -181,6 +209,11 @@ impl HearthApp {
             self.set_skin(&ctx, id);
         }
         ui.add_space(4.0);
+        ui.label(RichText::new("Only you see this. The 🎨 button at the bottom left switches too.").size(11.5).color(c_muted()));
+        if skin(&self.settings.app_skin).style.is_none() {
+            self.classic_controls(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label("Accent colour");
             let now = theme().accent;
@@ -199,7 +232,6 @@ impl HearthApp {
                 self.unsaved = Some(Instant::now());
             }
         });
-        ui.label(RichText::new("Only you see this. The 🎨 button at the bottom left switches too.").size(11.5).color(c_muted()));
     }
 
     /// The 🎨 button in the rail, with a menu of skins.

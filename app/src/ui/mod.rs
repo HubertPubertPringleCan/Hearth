@@ -2,6 +2,7 @@
 //! stream stage, plus profile, audio, notification and server settings.
 
 mod camera;
+pub mod classic;
 mod crop;
 mod cueset;
 mod drafts;
@@ -29,6 +30,7 @@ mod soundboard;
 mod strip;
 mod teststream;
 mod theme;
+mod toys;
 mod updates;
 pub mod video;
 pub mod watch;
@@ -51,9 +53,6 @@ use std::time::{Duration, Instant};
 pub use skins::DEFAULT as SKIN_DEFAULT;
 pub use theme::*;
 
-pub const C_LIVE: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
-pub const C_GREEN: Color32 = Color32::from_rgb(0x3e, 0xcf, 0x6e);
-pub const C_GO: Color32 = Color32::from_rgb(0x2d, 0x8a, 0x4e);
 
 const AVATAR_COLORS: [Color32; 8] = [
     Color32::from_rgb(0xe0, 0x7a, 0x3f),
@@ -83,13 +82,8 @@ pub fn name_color(name: &str) -> Color32 {
 }
 
 pub fn setup_style(ctx: &egui::Context) {
-    emoji::install_fonts(ctx);
+    classic::set_sizes(ctx, &Default::default());
     theme::set_visuals(ctx);
-    ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = vec2(8.0, 6.0);
-        s.spacing.button_padding = vec2(10.0, 5.0);
-        s.spacing.interact_size.y = 26.0;
-    });
 }
 
 pub fn local_time(unix: u64) -> String {
@@ -173,7 +167,7 @@ pub fn warning_sign(ui: &mut Ui, size: f32) -> egui::Response {
         egui::pos2(rect.left() + 1.0, rect.bottom() - 1.0),
         egui::pos2(rect.right() - 1.0, rect.bottom() - 1.0),
     );
-    p.add(egui::Shape::convex_polygon(vec![top, right, left], C_LIVE, Stroke::new(2.0, Color32::from_rgb(0xff, 0x7a, 0x7e))));
+    p.add(egui::Shape::convex_polygon(vec![top, right, left], c_live(), Stroke::new(2.0, Color32::from_rgb(0xff, 0x7a, 0x7e))));
     let c = egui::pos2(rect.center().x, rect.top() + size * 0.62);
     p.text(c, Align2::CENTER_CENTER, "!", FontId::proportional(size * 0.62), Color32::WHITE);
     resp
@@ -189,7 +183,7 @@ pub fn accent_button(text: impl Into<String>) -> egui::Button<'static> {
 }
 
 pub fn colored_button(text: impl Into<String>, fill: Color32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.into()).color(Color32::WHITE)).fill(fill)
+    egui::Button::new(RichText::new(text.into()).color(text_on(fill))).fill(fill)
 }
 
 pub fn section_label(ui: &mut Ui, text: &str) {
@@ -197,7 +191,7 @@ pub fn section_label(ui: &mut Ui, text: &str) {
 }
 
 pub fn card_frame() -> Frame {
-    Frame::new().fill(over(c_card())).corner_radius(corner(12)).inner_margin(Margin::same(20))
+    Frame::new().fill(over(c_card())).stroke(edge()).corner_radius(corner(12)).inner_margin(Margin::same(20))
 }
 
 /// Decode a profile picture (base64 PNG).
@@ -333,6 +327,8 @@ pub struct HearthApp {
     video: video::VideoRenderer,
     /// Draws the style of the app.
     material: material::Material,
+    /// A letter from the Retro 95 sky, being read.
+    letter: Option<usize>,
     avatar_tex: HashMap<u64, Option<TextureHandle>>,
     image_viewer: Option<u64>,
     share: Option<ShareHandle>,
@@ -585,6 +581,7 @@ impl HearthApp {
             fulls: HashMap::new(),
             video: video::VideoRenderer::default(),
             material: Default::default(),
+            letter: None,
             avatar_tex: HashMap::new(),
             image_viewer: None,
             share: None,
@@ -690,6 +687,7 @@ impl HearthApp {
             setup: None,
             setup_undecided,
         };
+        app.apply_sizes(&cc.egui_ctx);
         std::thread::spawn(crate::pictures::clear_old);
         // Test hook: private messages on another port, or an address given by hand.
         let port = std::env::var("HEARTH_DM_PORT").ok().and_then(|p| p.parse().ok());
@@ -875,7 +873,8 @@ impl HearthApp {
         let inset = if level > 0.0 { 4.0 } else { 0.0 };
         if level > 0.0 {
             let a = (120.0 + 135.0 * level) as u8;
-            painter.circle_stroke(c, size / 2.0 - 1.0, Stroke::new(1.5 + 1.5 * level, Color32::from_rgba_unmultiplied(0x3e, 0xcf, 0x6e, a)));
+            let ring = egui::Rect::from_center_size(c, vec2(size - 2.0, size - 2.0));
+            painter.rect_stroke(ring, corner_people(size / 2.0 - 1.0), Stroke::new(1.5 + 1.5 * level, theme().green.gamma_multiply_u8(a)), egui::StrokeKind::Middle);
         }
         let r = size / 2.0 - inset;
         let tex = p.avatar.as_ref().and_then(|b64| {
@@ -894,11 +893,11 @@ impl HearthApp {
             Some(t) => {
                 let img_rect = egui::Rect::from_center_size(c, vec2(r * 2.0, r * 2.0));
                 egui::Image::new(&t)
-                    .corner_radius(CornerRadius::same(r.min(127.0) as u8))
+                    .corner_radius(corner_people(r))
                     .paint_at(ui, img_rect);
             }
             None => {
-                painter.circle_filled(c, r, profile_color(p));
+                painter.rect_filled(egui::Rect::from_center_size(c, vec2(r * 2.0, r * 2.0)), corner_people(r), profile_color(p));
                 painter.text(c, Align2::CENTER_CENTER, initials(&p.name), emoji::people(size * 0.38), Color32::WHITE);
             }
         }
@@ -1632,6 +1631,11 @@ impl eframe::App for HearthApp {
         let style = self.style_now();
         let moving = self.moving(&ctx);
         self.material.follow(&ctx);
+        if let (Some(s), true, false) = (style, moving, watching) {
+            if let Some(n) = self.material.play(&ctx, ui.layer_id(), all, s) {
+                self.letter = Some(n as usize);
+            }
+        }
         if let Some(s) = style {
             self.material.scene(ui, all, s, moving, watching);
             if self.material.stirred(&ctx) && moving && !watching {
@@ -1693,6 +1697,7 @@ impl eframe::App for HearthApp {
         self.network_window(&ctx);
         self.check_window(&ctx);
         self.image_window(&ctx);
+        self.letter_window(&ctx);
         self.drop_overlay(&ctx);
         self.toasts(&ctx);
         if let Some(s) = style {

@@ -43,6 +43,8 @@ pub(super) enum Target {
     ProfileBackground,
     ServerBackground,
     ServerIcon,
+    /// Behind everything, in the Classic look.
+    AppBackground,
     /// Behind you on camera, and something to wear there.
     CameraBackground,
     Prop,
@@ -132,6 +134,10 @@ impl HearthApp {
             match r {
                 Ok(Some(id)) => match target {
                     Target::ProfileBackground => self.profile_draft.look.picture = Some(id),
+                    Target::AppBackground => {
+                        self.settings.classic.look.picture = Some(id);
+                        self.settings.save();
+                    }
                     Target::ServerBackground => {
                         if let Some(d) = &mut self.look_draft {
                             d.look.picture = Some(id);

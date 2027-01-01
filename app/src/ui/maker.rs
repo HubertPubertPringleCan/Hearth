@@ -185,7 +185,7 @@ impl HearthApp {
                             ui.label("Choose a picture or GIF in the window your desktop opened.");
                         }
                         if let Some(e) = &m.error {
-                            ui.label(RichText::new(e).color(C_LIVE));
+                            ui.label(RichText::new(e).color(c_live()));
                         }
                         ui.add_space(8.0);
                         other = ui.button("Choose a picture or GIF…").clicked();
@@ -238,7 +238,7 @@ impl HearthApp {
                 });
                 ui.add_space(10.0);
                 if let Some(e) = &m.error {
-                    ui.label(RichText::new(e).color(C_LIVE));
+                    ui.label(RichText::new(e).color(c_live()));
                 }
                 ui.horizontal(|ui| {
                     let name = clean_emoji_name(&m.name);

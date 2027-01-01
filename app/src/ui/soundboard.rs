@@ -285,7 +285,7 @@ impl HearthApp {
                             ui.label(RichText::new(length(pcm.len())).color(c_muted()).size(12.0));
                         }
                         SoundLoad::Failed(e) => {
-                            ui.label(RichText::new("✖ can't play").color(C_LIVE).size(12.0)).on_hover_text(e);
+                            ui.label(RichText::new("✖ can't play").color(c_live()).size(12.0)).on_hover_text(e);
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -345,7 +345,7 @@ impl HearthApp {
             });
         }
         if let Some(e) = &self.grab_error {
-            ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
+            ui.label(RichText::new(format!("✖ {e}")).color(c_live()).size(12.5));
         }
         ui.label(RichText::new("Uses yt-dlp, a free open-source program Hearth fetches the first time. Only take sounds you're allowed to use.").color(c_muted()).size(11.5));
     }

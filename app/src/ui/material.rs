@@ -5,6 +5,7 @@
 
 use super::scenes;
 use super::theme::{self, Theme};
+use super::toys::{self, Hand, Packed, Toys};
 use super::video::{program, Canvas};
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
@@ -68,7 +69,7 @@ struct Moment {
     since_click: f32,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Material {
     gl: Arc<Mutex<Option<Gl>>>,
     /// This computer can't do it: the styles are plain colours then.
@@ -77,6 +78,9 @@ pub struct Material {
     lively: HashMap<(LayerId, [i32; 4]), (f32, f32)>,
     clicked: Option<(Pos2, f64)>,
     mouse: Option<Pos2>,
+    toys: Toys,
+    /// What lay over the scene in the last frame.
+    solid: Vec<Rect>,
 }
 
 /// Give the GL state back as egui had it, whatever happened in between.
@@ -130,7 +134,7 @@ impl Gl {
     }
 
     /// Draw a style's scene to where it's bound: the whole of `viewport`.
-    unsafe fn draw_scene(&mut self, gl: &glow::Context, s: Style, viewport: [i32; 4], all: Rect, m: Moment, flip: f32) -> Result<(), String> {
+    unsafe fn draw_scene(&mut self, gl: &glow::Context, s: Style, viewport: [i32; 4], all: Rect, m: Moment, toys: &Packed, flip: f32) -> Result<(), String> {
         unsafe {
             let p = self.scene(gl, s)?;
             let part = |q: Pos2| [(q.x - all.left()) / all.width(), (q.y - all.top()) / all.height()];
@@ -139,6 +143,11 @@ impl Gl {
             gl.bind_vertex_array(Some(self.vao));
             gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
             set(gl, p, &[("u_flip", &[flip]), ("u_time", &[m.time]), ("u_mouse", &part(m.mouse)), ("u_click", &[c[0], c[1], m.since_click]), ("u_aspect", &[all.width() / all.height()])]);
+            if !toys.a.is_empty() {
+                gl.uniform_4_f32_slice(gl.get_uniform_location(p, "u_toy").as_ref(), &toys.a);
+                gl.uniform_4_f32_slice(gl.get_uniform_location(p, "u_toy2").as_ref(), &toys.b);
+            }
+            set(gl, p, &[("u_count", &[(toys.a.len() / 4) as f32])]);
             gl.disable(glow::BLEND);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             Ok(())
@@ -185,7 +194,7 @@ fn kind_if(r: &RectShape, t: &Theme, faded: bool) -> Option<(Kind, f32)> {
         return if w.max(h) <= 64.0 && h >= 20.0 && w == h { Some((Kind::Button, a)) } else if h < 42.0 { Some((Kind::Row, a)) } else { Some((Kind::Card, a)) };
     }
     if h >= 20.0 && w >= 20.0 && round {
-        if let Some(a) = any(&[t.accent, t.accent_dark, super::C_LIVE, super::C_GO, super::C_GREEN]) {
+        if let Some(a) = any(&[t.accent, t.accent_dark, t.live, t.go, t.green]) {
             return Some((Kind::Vivid, a));
         }
     }
@@ -241,15 +250,29 @@ impl Material {
         }
     }
 
-    /// Whether a click is still making waves.
+    /// Let the scene's bubbles, mail or wax move, and be played with where nothing lies over them.
+    /// Returns the number of a letter that was just opened.
+    pub fn play(&mut self, ctx: &Context, root: LayerId, all: Rect, s: Style) -> Option<u32> {
+        let (dt, pressed, down) = ctx.input(|i| (i.stable_dt, i.pointer.button_pressed(PointerButton::Primary), i.pointer.button_down(PointerButton::Primary)));
+        let free = self.mouse.is_some_and(|p| all.contains(p) && ctx.layer_id_at(p).is_none_or(|l| l == root) && !self.solid.iter().any(|r| r.contains(p)));
+        let hand = Hand { at: self.mouse.map(|p| (p - all.min) / all.height()), free, pressed, down };
+        self.toys.step(s, all.width() / all.height(), dt, hand)
+    }
+
+    /// The open letter was closed.
+    pub fn letter_read(&mut self) {
+        self.toys.read();
+    }
+
+    /// Whether a click is still making waves, or something is being played with.
     pub fn stirred(&self, ctx: &Context) -> bool {
-        self.clicked.is_some_and(|c| ctx.input(|i| i.time) - c.1 < 1.6)
+        self.toys.lively() || self.clicked.is_some_and(|c| ctx.input(|i| i.time) - c.1 < 1.6)
     }
 
     /// The scene, over the whole window. `still`: the last one is kept (something needs the
     /// graphics card more).
     pub fn scene(&self, ui: &egui::Ui, all: Rect, s: Style, moving: bool, still: bool) {
-        let (cell, broken, m) = (self.gl.clone(), self.broken.clone(), self.moment(ui.ctx(), moving));
+        let (cell, broken, m, toys) = (self.gl.clone(), self.broken.clone(), self.moment(ui.ctx(), moving), self.toys.packed());
         let cb = egui_glow::CallbackFn::new(move |info, painter: &egui_glow::Painter| unsafe {
             let gl = painter.gl();
             let fbo = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
@@ -275,7 +298,7 @@ impl Material {
                     let (to, tex) = (c.fbo, c.tex);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(to));
                     gl.disable(glow::SCISSOR_TEST);
-                    g.draw_scene(gl, s, [0, 0, size.0, size.1], all, m, 1.0)?;
+                    g.draw_scene(gl, s, [0, 0, size.0, size.1], all, m, &toys, 1.0)?;
                     // Smaller and smaller copies, for looking at it through frosted glass.
                     gl.active_texture(glow::TEXTURE0);
                     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
@@ -307,6 +330,7 @@ impl Material {
             return;
         }
         let (cell, broken, m) = (self.gl.clone(), self.broken.clone(), self.moment(ui.ctx(), moving));
+        let toys = toys::sample(s, rect.width() / rect.height(), m.time);
         let cb = egui_glow::CallbackFn::new(move |info, painter: &egui_glow::Painter| unsafe {
             let gl = painter.gl();
             let fbo = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
@@ -315,7 +339,7 @@ impl Material {
             // (Worked out here, since egui's own is cut off at the window's edge.)
             let u = info.pixels_per_point;
             let at = [(rect.left() * u) as i32, info.screen_size_px[1] as i32 - (rect.bottom() * u) as i32, (rect.width() * u) as i32, (rect.height() * u) as i32];
-            if let Err(e) = g.draw_scene(gl, s, at, rect, m, -1.0) {
+            if let Err(e) = g.draw_scene(gl, s, at, rect, m, &toys, -1.0) {
                 broken.store(true, Relaxed);
                 crate::settings::log_line(&format!("styles: {e}"));
             }
@@ -338,6 +362,7 @@ impl Material {
         let mut busy = false;
         let mut lively = HashMap::new();
         let mouse = self.mouse;
+        let mut solid = Vec::new();
         ctx.graphics_mut(|g| {
             for layer in layers {
                 let Some(list) = g.get_mut(layer) else { continue };
@@ -346,6 +371,9 @@ impl Material {
                     list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
                         let clip = cs.clip_rect;
                         dress_shape(&mut cs.shape, &mut |r| {
+                            if layer == root && r.fill.a() > 0 {
+                                solid.push(r.rect.intersect(clip));
+                            }
                             let (kind, fade) = kind_of(r, &t)?;
                             if !clip.intersects(r.rect.expand(14.0)) {
                                 return None;
@@ -372,6 +400,10 @@ impl Material {
             }
         });
         self.lively = lively;
+        self.solid = solid;
+        if moving && self.toys.over {
+            ctx.set_cursor_icon(if self.toys.holding() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+        }
         if busy {
             ctx.request_repaint();
         }

@@ -23,11 +23,27 @@ pub struct Theme {
     /// The user area at the bottom left.
     pub panel: Color32,
     pub line: Color32,
+    /// Ordinary buttons, title bars of windows, outlines, links, and what's behind streams.
+    pub button: Color32,
+    pub title: Color32,
+    pub outline: Color32,
+    pub link: Color32,
+    pub stage: Color32,
+    /// Live streams, errors and leaving; joining; who's online.
+    pub live: Color32,
+    pub go: Color32,
+    pub green: Color32,
     pub dark: bool,
     /// A background is drawn behind the page: the panels over it are see-through.
     pub over_background: bool,
     /// Corners: 1.0 is Hearth's own roundness, 0.0 is square.
     pub round: f32,
+    /// How thick outlines of buttons, cards and text boxes are.
+    pub edge: f32,
+    /// How solid panels over a background are, 0..1.
+    pub solid: f32,
+    /// Pictures of people: 1.0 is round, 0.0 square.
+    pub people: f32,
     /// Panels, cards and buttons are redrawn in the style's material (see `material`).
     pub styled: bool,
 }
@@ -50,9 +66,20 @@ pub const HEARTH: Theme = Theme {
     on_accent: Color32::WHITE,
     panel: rgb(0x18, 0x19, 0x1d),
     line: rgb(0x34, 0x36, 0x3d),
+    button: rgb(0x32, 0x34, 0x3b),
+    title: rgb(0x2c, 0x2e, 0x34),
+    outline: rgb(0x3a, 0x3c, 0x44),
+    link: rgb(0xf0, 0x8a, 0x3c),
+    stage: rgb(0x10, 0x11, 0x13),
+    live: rgb(0xe5, 0x48, 0x4d),
+    go: rgb(0x2d, 0x8a, 0x4e),
+    green: rgb(0x3e, 0xcf, 0x6e),
     dark: true,
     over_background: false,
     round: 1.0,
+    edge: 0.0,
+    solid: SOLID,
+    people: 1.0,
     styled: false,
 };
 
@@ -71,7 +98,8 @@ macro_rules! colors {
 }
 colors!(
     c_rail rail, c_side side, c_main main, c_card card, c_input input, c_hover hover, c_text text, c_muted muted,
-    c_accent accent, c_accent_dark accent_dark, c_on_accent on_accent, c_panel panel, c_line line
+    c_accent accent, c_accent_dark accent_dark, c_on_accent on_accent, c_panel panel, c_line line,
+    c_live live, c_go go, c_stage stage
 );
 
 /// The chat's own colour: nothing when a background shows through (a style has frosted glass there).
@@ -92,7 +120,7 @@ pub fn mark(c: Color32, n: u8) -> Color32 {
 
 /// Side panels, the top bar and the user area over a background let a little of it through.
 pub fn over(c: Color32) -> Color32 {
-    if theme().over_background { c.gamma_multiply(SOLID) } else { c }
+    if theme().over_background { c.gamma_multiply(theme().solid) } else { c }
 }
 
 /// Round corners, as round as the skin has them. `r` is what they are in Hearth's own.
@@ -100,26 +128,36 @@ pub fn corner(r: u8) -> egui::CornerRadius {
     egui::CornerRadius::same((r as f32 * theme().round).round().min(255.0) as u8)
 }
 
+/// The outline of cards, if they have one.
+pub fn edge() -> Stroke {
+    if theme().edge > 0.0 { Stroke::new(theme().edge, theme().outline) } else { Stroke::NONE }
+}
+
+/// Pictures of people, `r` being half their size.
+pub fn corner_people(r: f32) -> egui::CornerRadius {
+    egui::CornerRadius::same((r * theme().people).round().clamp(0.0, 127.0) as u8)
+}
+
+/// The skin of the app as it is, whatever is on screen.
+pub fn theme_of_skin() -> Theme {
+    SKIN.get()
+}
+
 /// Green that can be read here (on light pages it's darker).
 pub fn c_green() -> Color32 {
-    readable(super::C_GREEN, c_main(), 3.2)
+    readable(theme().green, c_main(), 3.2)
 }
 
 /// A card that warns, one that points something out, and the bar of a call going on elsewhere.
 pub fn c_warn_bg() -> Color32 {
-    mix(c_main(), super::C_LIVE, if theme().dark { 0.16 } else { 0.14 })
+    mix(c_main(), c_live(), if theme().dark { 0.16 } else { 0.14 })
 }
 pub fn c_note_bg() -> Color32 {
     mix(c_main(), c_accent(), 0.12)
 }
 pub fn c_call_bg() -> Color32 {
-    mix(c_rail(), super::C_GREEN, 0.1)
+    mix(c_rail(), theme().green, 0.1)
 }
-/// Behind videos and call tiles.
-pub fn c_stage() -> Color32 {
-    if theme().dark { mix(c_rail(), Color32::BLACK, 0.2) } else { c_rail() }
-}
-
 pub fn from_rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -196,6 +234,11 @@ impl Theme {
                 t.text = towards(rgb(0x20, 0x21, 0x26), t.rail, 7.0, black);
                 t.muted = towards(mix(t.text, b, 0.4), t.side, 4.5, black);
             }
+            // What follows from those.
+            (t.button, t.title) = (t.input, t.side);
+            t.outline = mix(t.main, if t.dark { white } else { black }, 0.14);
+            t.stage = if t.dark { mix(t.rail, black, 0.2) } else { t.rail };
+            t.link = readable(t.accent, t.main, 2.4);
         }
         if let Some(a) = look.accent {
             t.accent = from_rgb(a);
@@ -205,6 +248,7 @@ impl Theme {
             // The accent is also used for text.
             t.accent = if look.base.is_some() { readable(t.accent, t.main, 2.4) } else { t.accent };
             t.on_accent = if contrast(Color32::WHITE, t.accent) >= 3.0 { Color32::WHITE } else { rgb(0x1a, 0x1a, 0x1e) };
+            t.link = t.accent;
         }
         t
     }
@@ -248,27 +292,30 @@ fn visuals() -> egui::Visuals {
     let shade = |k: f32| mix(t.main, if t.dark { Color32::WHITE } else { Color32::BLACK }, k);
     v.panel_fill = t.main;
     v.window_fill = t.card;
-    v.window_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x3a, 0x3c, 0x44) } else { shade(0.14) });
+    v.window_stroke = Stroke::new(t.edge.max(1.0), t.outline);
     v.window_corner_radius = corner(12);
     v.extreme_bg_color = t.input;
     v.faint_bg_color = t.card;
-    v.hyperlink_color = t.accent;
+    v.hyperlink_color = t.link;
     v.selection.bg_fill = t.accent_dark;
     v.selection.stroke = Stroke::new(1.0, t.accent);
     v.override_text_color = Some(t.text);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = corner(6);
     }
-    v.widgets.inactive.weak_bg_fill = t.input;
+    v.widgets.inactive.weak_bg_fill = t.button;
     v.widgets.inactive.bg_fill = t.input;
+    if t.edge > 0.0 {
+        v.widgets.inactive.bg_stroke = edge();
+    }
     v.widgets.hovered.weak_bg_fill = t.hover;
     v.widgets.hovered.bg_fill = t.hover;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x55, 0x57, 0x60) } else { shade(0.24) });
     v.menu_corner_radius = corner(8);
-    if t != HEARTH {
-        // Title bars of windows.
-        v.widgets.open.weak_bg_fill = t.side;
-        v.widgets.open.bg_fill = t.side;
+    // Title bars of windows.
+    if t.title != t.card {
+        v.widgets.open.weak_bg_fill = t.title;
+        v.widgets.open.bg_fill = t.title;
     }
     v.widgets.active.weak_bg_fill = t.accent_dark;
     v.widgets.active.bg_fill = t.accent;

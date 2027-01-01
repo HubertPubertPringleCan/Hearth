@@ -84,8 +84,14 @@ pub fn person_text(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(people(size))
 }
 
-pub fn install_fonts(ctx: &egui::Context) {
+/// `own`: a font to use before Hearth's. `scale`: how large all text is, 1.0 is as usual.
+pub fn install_fonts(ctx: &egui::Context, own: Option<egui::FontData>, scale: f32) {
     let mut fonts = egui::FontDefinitions::default();
+    let mine = own.is_some() as usize;
+    if let Some(f) = own {
+        fonts.font_data.insert("own".into(), Arc::new(f));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "own".into());
+    }
     let usual = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let mut names = usual.clone();
     let font = COLOR_FONTS.iter().map(PathBuf::from).find(|p| p.exists()).or_else(|| {
@@ -94,13 +100,18 @@ pub fn install_fonts(ctx: &egui::Context) {
     });
     if let Some(bytes) = font.and_then(|p| std::fs::read(p).ok()) {
         fonts.font_data.insert("color-emoji".into(), Arc::new(egui::FontData::from_owned(bytes)));
-        names.insert(1.min(names.len()), "color-emoji".into());
+        names.insert((1 + mine).min(names.len()), "color-emoji".into());
         // Buttons keep their plain symbols; only what those fonts lack comes from this one.
         for f in [FontFamily::Proportional, FontFamily::Monospace] {
             fonts.families.entry(f).or_default().push("color-emoji".into());
         }
     }
     fonts.families.insert(FontFamily::Name("people".into()), names);
+    if scale != 1.0 {
+        for f in fonts.font_data.values_mut() {
+            Arc::make_mut(f).tweak.scale *= scale;
+        }
+    }
     ctx.set_fonts(fonts);
 }
 

@@ -391,8 +391,8 @@ impl HearthApp {
                     self.avatar(ui, &m.profile, 26.0, level).on_hover_text(m.name());
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    leave = ui.add(colored_button("✆ Leave call", C_LIVE)).clicked();
-                    open = ui.add(colored_button("Back to the call", C_GO)).clicked();
+                    leave = ui.add(colored_button("✆ Leave call", c_live())).clicked();
+                    open = ui.add(colored_button("Back to the call", c_go())).clicked();
                     ui.with_layout(Layout::left_to_right(Align::Center).with_main_align(Align::Max), |ui| self.call_buttons(ui, &client));
                 });
             });

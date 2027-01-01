@@ -203,7 +203,7 @@ impl HearthApp {
                     ui.label(RichText::new(format!("✔ {t}")).color(c_green()).size(12.5));
                 }
                 Some(Err(e)) => {
-                    ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
+                    ui.label(RichText::new(format!("✖ {e}")).color(c_live()).size(12.5));
                 }
                 None => {}
             }
@@ -257,7 +257,7 @@ impl HearthApp {
                         });
                     }
                     if let Some(Err(e)) = self.mesh_msg.lock().unwrap().clone() {
-                        ui.label(RichText::new(e).color(C_LIVE));
+                        ui.label(RichText::new(e).color(c_live()));
                     }
                     return;
                 }
@@ -270,7 +270,7 @@ impl HearthApp {
                         });
                     }
                     Some(Err(e)) => {
-                        ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                        ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
                     }
                     Some(Ok(code)) => {
                         ui.label(RichText::new("Send this server code to your friend. They paste it into Server Code under Join a server in Hearth and press Join.").strong());

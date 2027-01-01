@@ -275,7 +275,7 @@ impl HearthApp {
                 resp.on_hover_text(format!("{} · {}", d.name, human_size(d.size)));
                 let x = Rect::from_center_size(rect.right_top() + vec2(-11.0, 11.0), vec2(20.0, 20.0));
                 let xr = ui.interact(x, egui::Id::new(("draft-x", channel, i)), Sense::click());
-                let fill = if xr.hovered() { C_LIVE } else { Color32::from_black_alpha(170) };
+                let fill = if xr.hovered() { c_live() } else { Color32::from_black_alpha(170) };
                 ui.painter().circle_filled(x.center(), 10.0, fill);
                 let (c, r) = (x.center(), 3.6);
                 let stroke = Stroke::new(1.8, Color32::WHITE);

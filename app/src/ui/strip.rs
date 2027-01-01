@@ -176,7 +176,7 @@ impl HearthApp {
                         if (m.deafened || m.muted) && m.device != crate::music::DEVICE {
                             let c = resp.rect.right_bottom() - vec2(4.0, 4.0);
                             ui.painter().circle_filled(c, 8.5, c_side());
-                            ui.painter().text(c, Align2::CENTER_CENTER, if m.deafened { "🎧" } else { "🔇" }, FontId::proportional(11.0), C_LIVE);
+                            ui.painter().text(c, Align2::CENTER_CENTER, if m.deafened { "🎧" } else { "🔇" }, FontId::proportional(11.0), c_live());
                         }
                         if resp.clicked() {
                             popup = Some(m.id);
@@ -221,13 +221,13 @@ impl HearthApp {
             call.push(Tool { on: self.cam.on, ..tool("📷", if self.cam.on { "Turn your camera off" } else { "Show your camera to the call" }, Act::Camera) });
             match self.share.as_ref().map(|s| s.phase()) {
                 Some(SharePhase::Live) => {
-                    call.push(Tool { fill: Some(C_LIVE), ..tool("⏹", "Stop sharing your screen", Act::StopShare) });
+                    call.push(Tool { fill: Some(c_live()), ..tool("⏹", "Stop sharing your screen", Act::StopShare) });
                     call.push(tool("📺", "Stream quality", Act::Quality));
                 }
                 Some(_) => call.push(tool("✖", "Pick a screen in the picker window. Click here to cancel.", Act::CancelShare)),
                 None => call.push(Tool { fill: Some(c_accent()), ..tool("🖥", "Share screen", Act::Share) }),
             }
-            call.push(Tool { fill: Some(C_LIVE), ..tool("✆", "Leave the call", Act::Leave) });
+            call.push(Tool { fill: Some(c_live()), ..tool("✆", "Leave the call", Act::Leave) });
         }
         let mut own = Vec::new();
         if self.my_call.is_none() {
@@ -359,7 +359,7 @@ fn channel_tile(ui: &mut Ui, icon: &str, short: &str, selected: bool, unread: u3
     p.galley(pos2(name_x, rect.center().y - name.size().y / 2.0), name, color);
     if unread > 0 {
         let c = rect.right_top() + vec2(-6.0, 7.0);
-        p.circle_filled(c, 8.0, C_LIVE);
+        p.circle_filled(c, 8.0, c_live());
         p.text(c, Align2::CENTER_CENTER, unread.min(99).to_string(), FontId::proportional(9.5), Color32::WHITE);
     }
     resp
@@ -370,7 +370,7 @@ fn stream_tile(ui: &mut Ui, name: &str, mine: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 18.0), Sense::click());
     let p = ui.painter();
     let r = Rect::from_center_size(rect.center(), vec2(if resp.hovered() { 40.0 } else { 36.0 }, 17.0));
-    p.rect_filled(r, corner(4), C_LIVE);
+    p.rect_filled(r, corner(4), c_live());
     p.text(r.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(10.0), Color32::WHITE);
     resp.on_hover_text(if mine { "You're sharing your screen".to_string() } else { format!("{name}'s screen: click to watch") })
 }

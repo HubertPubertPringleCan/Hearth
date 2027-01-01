@@ -219,9 +219,9 @@ impl HearthApp {
                             if m.device == crate::music::DEVICE {
                                 // (It hears nothing, which goes without saying.)
                             } else if m.deafened {
-                                ui.label(RichText::new("🎧").color(C_LIVE)).on_hover_text("Deafened");
+                                ui.label(RichText::new("🎧").color(c_live())).on_hover_text("Deafened");
                             } else if m.muted {
-                                ui.label(RichText::new("🔇").color(C_LIVE)).on_hover_text("Muted");
+                                ui.label(RichText::new("🔇").color(c_live())).on_hover_text("Muted");
                             }
                         });
                         // A stream gets its own row: click to watch.
@@ -310,7 +310,7 @@ impl HearthApp {
                     ui.label(RichText::new(format!("{p} ms")).color(c_muted()).size(11.5));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !on_call_screen && ui.add(colored_button("✆ Leave", C_LIVE)).on_hover_text("Leave the call").clicked() {
+                    if !on_call_screen && ui.add(colored_button("✆ Leave", c_live())).on_hover_text("Leave the call").clicked() {
                         self.leave_call(client);
                     }
                 });
@@ -374,7 +374,7 @@ impl HearthApp {
         self.camera_buttons(ui, false);
         match self.share.as_ref().map(|s| s.phase()) {
             Some(SharePhase::Live) => {
-                if ui.add(colored_button("⏹ Stop", C_LIVE)).on_hover_text("Stop sharing your screen").clicked() {
+                if ui.add(colored_button("⏹ Stop", c_live())).on_hover_text("Stop sharing your screen").clicked() {
                     if let Some(s) = self.share.take() {
                         s.stop();
                     }
@@ -453,7 +453,7 @@ impl HearthApp {
                                 ui.add(egui::Label::new(emoji::person_text(sub, 11.0).color(c_muted())).truncate());
                             });
                             if m.stream.is_some() {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| pill(ui, "LIVE", C_LIVE));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| pill(ui, "LIVE", c_live()));
                             }
                         })
                         .response
@@ -588,12 +588,12 @@ impl HearthApp {
                             let tag = Rect::from_min_size(r.left_bottom() + vec2(6.0, -28.0), vec2(w, 22.0));
                             ui.painter().rect_filled(tag, corner(6), Color32::from_black_alpha(170));
                             ui.painter().galley(tag.min + vec2(7.0, (22.0 - g.size().y) / 2.0), g, Color32::WHITE);
-                            ui.painter().text(tag.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(12.0), C_LIVE);
+                            ui.painter().text(tag.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(12.0), c_live());
                         } else {
                             let side = (r.height() * 0.54).min(110.0);
                             self.paint_avatar(ui, Rect::from_center_size(r.center() - vec2(0.0, r.height() * 0.107), vec2(side, side)), &m.profile, level);
                             ui.painter().text(r.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, m.name(), emoji::people(13.5), c_text());
-                            ui.painter().text(r.right_bottom() - vec2(14.0, 16.0), Align2::CENTER_CENTER, icon, FontId::proportional(13.0), C_LIVE);
+                            ui.painter().text(r.right_bottom() - vec2(14.0, 16.0), Align2::CENTER_CENTER, icon, FontId::proportional(13.0), c_live());
                             if camera {
                                 ui.painter().text(r.left_top() + vec2(16.0, 16.0), Align2::CENTER_CENTER, "📷", FontId::proportional(14.0), c_muted());
                             }
@@ -631,7 +631,7 @@ impl HearthApp {
                         self.camera_buttons(ui, true);
                         match self.share.as_ref().map(|s| s.phase()) {
                             Some(SharePhase::Live) => {
-                                if ui.add(colored_button("⏹ Stop sharing", C_LIVE)).clicked() {
+                                if ui.add(colored_button("⏹ Stop sharing", c_live())).clicked() {
                                     if let Some(s) = self.share.take() {
                                         s.stop();
                                     }
@@ -658,13 +658,13 @@ impl HearthApp {
                                 }
                             }
                         }
-                        if ui.add(colored_button("✆ Leave call", C_LIVE)).clicked() {
+                        if ui.add(colored_button("✆ Leave call", c_live())).clicked() {
                             self.leave_call(&client);
                         }
                     } else {
                         // In another call: say that this changes it.
                         let other = self.call_addr().is_some();
-                        let b = colored_button(if other { "Switch to this call" } else { "Join call" }, C_GO).min_size(vec2(120.0, 30.0));
+                        let b = colored_button(if other { "Switch to this call" } else { "Join call" }, c_go()).min_size(vec2(120.0, 30.0));
                         let r = ui.add(b);
                         let r = if other { r.on_hover_text("Leaves the call you're in now") } else { r };
                         if r.clicked() {
@@ -690,7 +690,7 @@ impl HearthApp {
                     }
                     let mine = self.my_call == Some(ch);
                     if let Some(err) = client.audio.lock().unwrap().as_ref().filter(|_| mine).and_then(|a| a.error.lock().unwrap().clone()) {
-                        ui.label(RichText::new(err).color(C_LIVE).size(12.0));
+                        ui.label(RichText::new(err).color(c_live()).size(12.0));
                     }
                 });
             });
@@ -712,7 +712,7 @@ impl HearthApp {
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Popped", FontId::proportional(16.0), c_muted());
             return resp.on_hover_text(format!("{}'s screen is in its own window. Click to bring that window to the front.", m.name())).clicked();
         }
-        ui.painter().rect(rect, corner(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, C_LIVE), egui::StrokeKind::Inside);
+        ui.painter().rect(rect, corner(12), Color32::from_rgb(0x1b, 0x1c, 0x20), Stroke::new(1.5, c_live()), egui::StrokeKind::Inside);
         let picture = if self.watching.contains(&m.id) { self.stream_picture(m.id) } else { None };
         if let Some((frame, ts, _, _)) = picture {
             let s = ((rect.width() - 8.0) / ts.x).min((rect.height() - 8.0) / ts.y);
@@ -723,7 +723,7 @@ impl HearthApp {
             ui.painter().text(rect.center() + vec2(0.0, 34.0), Align2::CENTER_CENTER, format!("{}p · {} fps", info.height, info.fps), FontId::proportional(11.0), c_muted());
         }
         let tag = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 18.0));
-        ui.painter().rect_filled(tag, corner(4), C_LIVE);
+        ui.painter().rect_filled(tag, corner(4), c_live());
         ui.painter().text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(10.5), Color32::WHITE);
         resp.on_hover_text(if m.id == me { "Your stream" } else { "Watch this stream" }).clicked() && m.id != me
     }
@@ -811,7 +811,7 @@ impl HearthApp {
                     if let Some(e) = failed {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("Couldn't send {name}:")).size(12.5));
-                            ui.label(RichText::new(e).color(C_LIVE).size(12.0));
+                            ui.label(RichText::new(e).color(c_live()).size(12.0));
                             if ui.small_button("Cancel").clicked() {
                                 client.shared.lock().unwrap().uploads.remove(id);
                             }
@@ -1025,7 +1025,7 @@ impl HearthApp {
                     ui.label(RichText::new(format!("✔ Saved to {}", p.display())).color(c_green()).size(12.0));
                 }
                 View::Failed(e) => {
-                    ui.label(RichText::new(format!("{} — {e}", att.name)).color(C_LIVE).size(12.0));
+                    ui.label(RichText::new(format!("{} — {e}", att.name)).color(c_live()).size(12.0));
                 }
             }
             return;
@@ -1051,7 +1051,7 @@ impl HearthApp {
                         ui.label(RichText::new("✔ Saved").color(c_green()));
                     }
                     View::Failed(e) => {
-                        ui.label(RichText::new(e).color(C_LIVE).size(11.5));
+                        ui.label(RichText::new(e).color(c_live()).size(11.5));
                     }
                     _ => {
                         if ui.button("⬇ Download").clicked() {
@@ -1217,7 +1217,7 @@ impl HearthApp {
             }
         }
         let tag = Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(40.0, 20.0));
-        painter.rect_filled(tag, corner(4), C_LIVE);
+        painter.rect_filled(tag, corner(4), c_live());
         painter.text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(11.0), Color32::WHITE);
         let name = if m.id == me { format!("{} (your preview)", m.name()) } else { m.name().to_string() };
         let galley = painter.layout_no_wrap(name, emoji::people(13.0), Color32::WHITE);
@@ -1279,7 +1279,7 @@ fn channel_row(ui: &mut Ui, icon: &str, name: &str, selected: bool, unread: u32)
     ui.painter().text(rect.left_center() + vec2(30.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.5), color);
     if unread > 0 {
         let c = rect.right_center() - vec2(16.0, 0.0);
-        ui.painter().circle_filled(c, 9.0, C_LIVE);
+        ui.painter().circle_filled(c, 9.0, c_live());
         ui.painter().text(c, Align2::CENTER_CENTER, unread.min(99).to_string(), FontId::proportional(10.5), Color32::WHITE);
     }
     resp
@@ -1299,7 +1299,7 @@ fn stream_row(ui: &mut Ui, name: &str, mine: bool) -> egui::Response {
     let w = g.size().x;
     p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g, c_text());
     let tag = Rect::from_min_size(egui::pos2(x + w + 6.0, rect.center().y - 8.0), vec2(32.0, 16.0));
-    p.rect_filled(tag, corner(4), C_LIVE);
+    p.rect_filled(tag, corner(4), c_live());
     p.text(tag.center(), Align2::CENTER_CENTER, "LIVE", FontId::proportional(9.5), Color32::WHITE);
     resp.on_hover_text(if mine { "You're sharing your screen" } else { "Click to watch" })
 }

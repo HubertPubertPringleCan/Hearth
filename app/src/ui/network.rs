@@ -88,12 +88,12 @@ impl HearthApp {
         }
         Frame::new()
             .fill(c_warn_bg())
-            .stroke(Stroke::new(1.0, C_LIVE))
+            .stroke(Stroke::new(1.0, c_live()))
             .corner_radius(corner(8))
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("⚠ Connections to other computers will time out").strong().color(C_LIVE));
+                ui.label(RichText::new("⚠ Connections to other computers will time out").strong().color(c_live()));
                 for p in d.problems() {
                     ui.label(RichText::new(format!("• {p}")).size(12.5));
                 }
@@ -181,7 +181,7 @@ impl HearthApp {
                             ui.label(RichText::new(format!("✔ {t}")).color(c_green()));
                         }
                         Some(Err(e)) => {
-                            ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                            ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
                         }
                         None => {}
                     }
@@ -483,7 +483,7 @@ fn network_badge(st: &Option<crate::tailnet::TailnetStatus>) -> (&'static str, C
     match st {
         None => ("Checking…", c_muted()),
         Some(s) if s.connected() => ("Connected", c_green()),
-        Some(s) if !s.installed => ("Not installed", C_LIVE),
+        Some(s) if !s.installed => ("Not installed", c_live()),
         Some(s) if s.signed_out() => ("Signed out", c_accent()),
         Some(_) => ("Not connected", c_accent()),
     }

@@ -340,7 +340,7 @@ impl HearthApp {
                     }
                 }
                 None if !code.is_empty() => {
-                    ui.label(RichText::new("✖ That isn't a complete Hearth server code. Copy the whole code your friend sent.").color(C_LIVE));
+                    ui.label(RichText::new("✖ That isn't a complete Hearth server code. Copy the whole code your friend sent.").color(c_live()));
                 }
                 None => {}
             }
@@ -354,7 +354,7 @@ impl HearthApp {
             }
             self.setup_progress(ui);
             if let Some(e) = self.setup.as_ref().and_then(|s| s.join_error.clone()) {
-                ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
                 if ui.button("Find out why").clicked() {
                     self.check_joining(ctx, &code);
                 }
@@ -448,7 +448,7 @@ impl HearthApp {
         self.setup_progress(ui);
         let msg = self.mesh_msg.lock().unwrap().clone();
         if let Some(Err(e)) = msg {
-            let color = if e == mesh::SIGN_IN_CANCELLED { c_muted() } else { C_LIVE };
+            let color = if e == mesh::SIGN_IN_CANCELLED { c_muted() } else { c_live() };
             ui.label(RichText::new(e).color(color));
         }
     }
@@ -507,7 +507,7 @@ impl HearthApp {
             });
         }
         if let Some(Err(e)) = &result {
-            ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+            ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
         }
         ui.label(
             RichText::new("The key can manage your Tailscale network, so don't share it. It's kept only on this computer. Tailscale keys stop working after 90 days at most; make a new one when invites stop working.")
@@ -552,7 +552,7 @@ impl HearthApp {
             }
         });
         if let Some(e) = &self.host_error {
-            ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+            ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
         }
     }
 
@@ -604,7 +604,7 @@ fn step_card(ui: &mut Ui, n: u32, title: &str, current: bool, done: bool, body: 
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
-            let fill = if done { C_GO } else if current { c_accent() } else { c_input() };
+            let fill = if done { c_go() } else if current { c_accent() } else { c_input() };
             ui.painter().circle_filled(r.center(), 21.0, fill);
             let mark = if done { "✔".to_string() } else { n.to_string() };
             ui.painter().text(r.center(), Align2::CENTER_CENTER, mark, FontId::proportional(20.0), Color32::WHITE);

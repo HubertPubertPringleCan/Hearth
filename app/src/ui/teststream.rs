@@ -121,7 +121,7 @@ impl HearthApp {
                     ctx.request_repaint_after(Duration::from_millis(250));
                 } else if live {
                     ui.horizontal(|ui| {
-                        if ui.add(colored_button("⏹ Stop", C_LIVE)).clicked() {
+                        if ui.add(colored_button("⏹ Stop", c_live())).clicked() {
                             screen.lock().unwrap().stop();
                             self.unwatch(id);
                         }
@@ -161,7 +161,7 @@ impl HearthApp {
                     }
                 }
                 if let Some(e) = &self.test_stream_error {
-                    ui.label(RichText::new(e).size(12.0).color(C_LIVE));
+                    ui.label(RichText::new(e).size(12.0).color(c_live()));
                 }
                 // Not while it's being played.
                 if self.clip_grab.is_none() && !(live && v.gameplay) {

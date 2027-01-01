@@ -145,7 +145,7 @@ fn panel(ui: &mut Ui, edge: Option<Color32>, add: impl FnOnce(&mut Ui)) {
 }
 
 fn red_button(ui: &mut Ui, text: &str) -> bool {
-    ui.add(colored_button(text, C_LIVE)).clicked()
+    ui.add(colored_button(text, c_live())).clicked()
 }
 
 fn code_box(ui: &mut Ui, code: &str, copied: &mut bool, lines: &[&str]) {
@@ -171,7 +171,7 @@ fn device_answer(ui: &mut Ui, answer: Option<&Result<(String, u64), String>>, wh
             code_box(ui, code, copied, &[&good, &how]);
         }
         Some(Err(e)) => {
-            ui.label(RichText::new(e).color(C_LIVE));
+            ui.label(RichText::new(e).color(c_live()));
         }
         None => {}
     }
@@ -407,7 +407,7 @@ impl HearthApp {
                     note(ui, format!("For one person. {}", good_for(*until)));
                 }
                 Some((_, Err(e))) => {
-                    ui.label(RichText::new(e).color(C_LIVE));
+                    ui.label(RichText::new(e).color(c_live()));
                 }
                 None if w.ask.is_some() => {
                     ui.spinner();
@@ -435,7 +435,7 @@ impl HearthApp {
                 });
                 ui.checkbox(&mut w.admin, "Can manage the server");
                 if w.admin {
-                    ui.label(RichText::new("They can invite and remove people and change the server. Only for someone you trust fully.").size(11.5).color(C_LIVE));
+                    ui.label(RichText::new("They can invite and remove people and change the server. Only for someone you trust fully.").size(11.5).color(c_live()));
                 }
             });
         });
@@ -516,7 +516,7 @@ impl HearthApp {
             match w.answer_for(&Ask::Address) {
                 Some(Ok((code, _))) => code_box(ui, code, copied, &["Copied. They paste it into Server Code under Join a server."]),
                 Some(Err(e)) => {
-                    ui.label(RichText::new(e).color(C_LIVE));
+                    ui.label(RichText::new(e).color(c_live()));
                 }
                 None => {}
             }
@@ -557,7 +557,7 @@ impl HearthApp {
                 if ui.button(if p.admin { "Not admin any more" } else { "Make admin" }).clicked() {
                     todo.push(Do::Send(C2S::SetAdmin { account: p.account.clone(), admin: !p.admin }));
                 }
-                if ui.button(RichText::new("Remove person").color(C_LIVE)).clicked() {
+                if ui.button(RichText::new("Remove person").color(c_live())).clicked() {
                     w.sure = Some(p.account.clone());
                 }
             }

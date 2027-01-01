@@ -55,7 +55,7 @@ impl HearthApp {
                 if in_call {
                     let c = rect.right_bottom() - vec2(7.0, 7.0);
                     ui.painter().circle_filled(c, 9.0, c_rail());
-                    ui.painter().circle_filled(c, 7.5, C_GO);
+                    ui.painter().circle_filled(c, 7.5, c_go());
                     ui.painter().text(c, Align2::CENTER_CENTER, "✆", FontId::proportional(10.0), Color32::WHITE);
                 }
                 let state = if in_call { "\nYou're in a call here" } else if connected && !selected { "\nConnected" } else { "" };
@@ -224,7 +224,7 @@ impl HearthApp {
         let checking = self.online_checking.load(std::sync::atomic::Ordering::Relaxed);
         Frame::new()
             .fill(c_warn_bg())
-            .stroke(Stroke::new(1.5, C_LIVE))
+            .stroke(Stroke::new(1.5, c_live()))
             .corner_radius(corner(12))
             .inner_margin(Margin::same(18))
             .show(ui, |ui| {
@@ -246,7 +246,7 @@ impl HearthApp {
                         );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if ui.add_enabled(!checking, colored_button(if checking { "Checking…" } else { "Check again" }, C_LIVE)).clicked() {
+                            if ui.add_enabled(!checking, colored_button(if checking { "Checking…" } else { "Check again" }, c_live())).clicked() {
                                 self.check_online(ctx);
                                 self.mesh_checked = None;
                                 self.tailnet_checked = None;
@@ -302,7 +302,7 @@ impl HearthApp {
             }
             self.leftover_hosts(ui);
             if let Some(e) = &self.host_error {
-                ui.label(RichText::new(e).color(C_LIVE));
+                ui.label(RichText::new(e).color(c_live()));
             }
         });
     }
@@ -333,7 +333,7 @@ impl HearthApp {
                     ui.label(RichText::new(&h.name).strong());
                     ui.label(RichText::new(h.port.map(|p| format!("port {p}")).unwrap_or_else(|| "port unknown".into())).size(12.0).color(c_muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("Stop and free the port").color(C_LIVE))).clicked() {
+                        if ui.add(egui::Button::new(RichText::new("Stop and free the port").color(c_live()))).clicked() {
                             let ok = match h.port {
                                 Some(p) => hosting::stop_port(p, Some(h.pid)),
                                 None => false,
@@ -391,7 +391,7 @@ impl HearthApp {
                 ui.checkbox(&mut delete_data, "Also delete its messages, pictures and files");
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add(colored_button("Remove", C_LIVE)).clicked() {
+                    if ui.add(colored_button("Remove", c_live())).clicked() {
                         confirm = true;
                     }
                     if ui.button("Cancel").clicked() {
@@ -643,7 +643,7 @@ impl HearthApp {
                     }
                 }
                 if ui
-                    .add(egui::Button::new(RichText::new("🗑 Remove").color(C_LIVE)))
+                    .add(egui::Button::new(RichText::new("🗑 Remove").color(c_live())))
                     .on_hover_text("Stop this server for good and free its port")
                     .clicked()
                 {
@@ -720,7 +720,7 @@ impl HearthApp {
                 ui.label(RichText::new(format!("Messages and files are kept in {}", cfg.data_dir.display())).size(11.0).color(c_muted()));
                 let clash = self.settings.hosted.iter().enumerate().any(|(i, h)| i != idx && h.port == cfg.port);
                 if clash {
-                    ui.label(RichText::new("Another of your servers already uses this port.").color(C_LIVE));
+                    ui.label(RichText::new("Another of your servers already uses this port.").color(c_live()));
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -839,7 +839,7 @@ impl HearthApp {
                         ui.label(RichText::new(format!("✔ {m}")).color(c_green()).size(12.5));
                     }
                     Some(Err(e)) => {
-                        ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE).size(12.5));
+                        ui.label(RichText::new(format!("✖ {e}")).color(c_live()).size(12.5));
                     }
                     None => {}
                 }
@@ -852,7 +852,7 @@ impl HearthApp {
             if let Some(inv) = crate::mesh::decode_invite(if code.is_empty() { &self.join_addr } else { code }) {
                 ui.label(RichText::new(format!("🔗 Server code for \"{}\": Join sets everything up, no sign-in needed.", inv.n)).color(c_green()).size(12.5));
             } else if !code.is_empty() {
-                ui.label(RichText::new("✖ That isn't a Hearth server code. Copy the whole code your friend sent.").color(C_LIVE).size(12.5));
+                ui.label(RichText::new("✖ That isn't a Hearth server code. Copy the whole code your friend sent.").color(c_live()).size(12.5));
             }
             if let Some(p) = self.mesh_progress.lock().unwrap().clone() {
                 ui.horizontal(|ui| {

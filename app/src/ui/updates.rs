@@ -117,7 +117,7 @@ impl HearthApp {
                             ui.label(small("✔ up to date").color(c_green()));
                         }
                         UpdateState::Failed(e) => {
-                            ui.label(small("✖ couldn't update").color(C_LIVE)).on_hover_text(e);
+                            ui.label(small("✖ couldn't update").color(c_live())).on_hover_text(e);
                         }
                         _ => {}
                     }
@@ -244,7 +244,7 @@ impl HearthApp {
                 ui.label(RichText::new("✔ You have the newest version.").color(c_green()));
             }
             UpdateState::Failed(e) => {
-                ui.label(RichText::new(format!("✖ {e}")).color(C_LIVE));
+                ui.label(RichText::new(format!("✖ {e}")).color(c_live()));
             }
             UpdateState::Available { info, installable } => {
                 ui.label(RichText::new(format!("Hearth {} is out.", info.version)).color(c_accent()).strong());

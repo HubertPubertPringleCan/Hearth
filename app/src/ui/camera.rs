@@ -234,7 +234,7 @@ impl HearthApp {
             ui.painter().galley(rect.center() - g.size() / 2.0, g, color);
         };
         if let Some(e) = &self.cam.error {
-            say(e, C_LIVE);
+            say(e, c_live());
         } else if let Some((t, _)) = &self.cam.texture {
             let s = t.resolution_vec2();
             self.paint_mirror(ui, Rect::from_center_size(rect.center(), s * (rect.width() / s.x).min(rect.height() / s.y)), t);
@@ -243,7 +243,7 @@ impl HearthApp {
         }
         if self.cam.on {
             let tag = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(118.0, 20.0));
-            ui.painter().rect_filled(tag, corner(5), C_LIVE);
+            ui.painter().rect_filled(tag, corner(5), c_live());
             ui.painter().text(tag.center(), Align2::CENTER_CENTER, "The call sees this", FontId::proportional(11.5), Color32::WHITE);
         }
         let face = self.cam.camera.as_ref().map(|c| {
@@ -258,7 +258,7 @@ impl HearthApp {
                     self.cam.asked = false;
                 }
             } else if self.cam.on {
-                if ui.add(colored_button("⏹ Turn off", C_LIVE)).clicked() {
+                if ui.add(colored_button("⏹ Turn off", c_live())).clicked() {
                     self.cam.on = false;
                 }
             } else if ui.add_enabled(in_call, accent_button("📷 Show to the call")).on_disabled_hover_text("Join a call first. Nobody sees you until then.").clicked() {
