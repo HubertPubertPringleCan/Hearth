@@ -84,18 +84,8 @@ pub fn person_text(text: impl Into<String>, size: f32) -> RichText {
     RichText::new(text).font(people(size))
 }
 
-/// `mono`: everything in the fixed-width font, for skins that look like a terminal.
-pub fn install_fonts(ctx: &egui::Context, mono: bool) {
+pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    if mono {
-        if let Some(hack) = fonts.font_data.get("Hack").cloned() {
-            // A little smaller, so that it takes about as much room as the usual one.
-            let mut small = (*hack).clone();
-            small.tweak.scale = 0.88;
-            fonts.font_data.insert("hack-small".into(), Arc::new(small));
-            fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "hack-small".into());
-        }
-    }
     let usual = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let mut names = usual.clone();
     let font = COLOR_FONTS.iter().map(PathBuf::from).find(|p| p.exists()).or_else(|| {
@@ -104,7 +94,7 @@ pub fn install_fonts(ctx: &egui::Context, mono: bool) {
     });
     if let Some(bytes) = font.and_then(|p| std::fs::read(p).ok()) {
         fonts.font_data.insert("color-emoji".into(), Arc::new(egui::FontData::from_owned(bytes)));
-        names.insert(if mono { 2 } else { 1 }.min(names.len()), "color-emoji".into());
+        names.insert(1.min(names.len()), "color-emoji".into());
         // Buttons keep their plain symbols; only what those fonts lack comes from this one.
         for f in [FontFamily::Proportional, FontFamily::Monospace] {
             fonts.families.entry(f).or_default().push("color-emoji".into());

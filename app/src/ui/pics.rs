@@ -170,6 +170,9 @@ impl HearthApp {
 
     /// Draw a look's background and effect into `rect`.
     pub(super) fn paint_look(&mut self, ui: &Ui, rect: Rect, look: &Look, radius: f32) {
+        if look.is_plain() && theme::theme().styled && radius == 0.0 {
+            return; // the app's own style is there already
+        }
         let ctx = ui.ctx().clone();
         let p = ui.painter_at(rect);
         let theme = theme::Theme::from_look(look);
@@ -198,12 +201,11 @@ impl HearthApp {
             let c = theme.main.gamma_multiply(look.dim.min(100) as f32 / 100.0);
             p.add(rounded(rect, radius, None, |_| (pos2(0.0, 0.0), c)));
         }
-        let still = effects::still(&look.effect);
-        if effects::known(&look.effect) && (still || self.settings.show_effects) {
+        if effects::known(&look.effect) && self.settings.show_effects {
             let t = ctx.input(|i| i.time);
             let color = look.effect_color.unwrap_or(effects::usual_color(&look.effect));
             p.extend(effects::shapes(rect, &look.effect, color, look.amount, t));
-            if !still && self.moving(&ctx) {
+            if self.moving(&ctx) {
                 ctx.request_repaint_after(Duration::from_millis(16));
             }
         }

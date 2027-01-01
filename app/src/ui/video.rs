@@ -38,10 +38,10 @@ const COARSEST: i32 = 5;
 const PAUSE: Duration = Duration::from_millis(110);
 
 /// A texture that can be drawn into.
-struct Canvas {
-    tex: glow::Texture,
-    fbo: glow::Framebuffer,
-    size: (i32, i32),
+pub(super) struct Canvas {
+    pub tex: glow::Texture,
+    pub fbo: glow::Framebuffer,
+    pub size: (i32, i32),
 }
 
 /// When pictures come in, evened out: networks deliver them a little early or late.
@@ -117,7 +117,7 @@ fn debug() -> bool {
 /// Streams not drawn for this long give their textures back.
 const IDLE_TEXTURES: Duration = Duration::from_secs(5);
 
-unsafe fn program(gl: &glow::Context, header: &str, name: &str, fragment: &str) -> Result<glow::Program, String> {
+pub(super) unsafe fn program(gl: &glow::Context, header: &str, name: &str, fragment: &str) -> Result<glow::Program, String> {
     unsafe {
         let program = gl.create_program()?;
         let mut made = Vec::new();
@@ -179,7 +179,7 @@ unsafe fn new_texture(gl: &glow::Context) -> Result<glow::Texture, String> {
 }
 
 impl Canvas {
-    unsafe fn new(gl: &glow::Context, size: (i32, i32), fractions: bool) -> Result<Canvas, String> {
+    pub(super) unsafe fn new(gl: &glow::Context, size: (i32, i32), fractions: bool) -> Result<Canvas, String> {
         unsafe {
             gl.active_texture(glow::TEXTURE0);
             let tex = new_texture(gl)?;
@@ -210,7 +210,7 @@ impl Canvas {
         }
     }
 
-    unsafe fn delete(&self, gl: &glow::Context) {
+    pub(super) unsafe fn delete(&self, gl: &glow::Context) {
         unsafe {
             gl.delete_framebuffer(self.fbo);
             gl.delete_texture(self.tex);

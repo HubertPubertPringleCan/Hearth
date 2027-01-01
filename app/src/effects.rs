@@ -520,7 +520,7 @@ fn trim(rgba: &[u8], w: usize, h: usize) -> Option<Sprite> {
 /// The app's fonts, away from its windows, to draw large emojis with.
 fn fonts() -> egui::Context {
     let ctx = egui::Context::default();
-    crate::ui::emoji::install_fonts(&ctx, false);
+    crate::ui::emoji::install_fonts(&ctx);
     let _ = ctx.run_ui(Default::default(), |_| {});
     ctx
 }

@@ -117,16 +117,29 @@ impl HearthApp {
         let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             ui.add_space(30.0);
-            skins::glow(ui);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Hearth").size(40.0).strong().color(c_text()));
-                self.version_row(ui);
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new("Your own place to talk, share files and stream your screen, hosted right on this computer.")
-                        .size(15.0)
-                        .color(c_muted()),
-                );
+                let title = |s: &mut Self, ui: &mut Ui| {
+                    ui.label(RichText::new("Hearth").size(40.0).strong().color(c_text()));
+                    s.version_row(ui);
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Your own place to talk, share files and stream your screen, hosted right on this computer.")
+                            .size(15.0)
+                            .color(c_muted()),
+                    );
+                };
+                if theme().styled {
+                    // Something to read it on, in front of all that goes on behind.
+                    let w = ui.available_width().min(700.0);
+                    ui.allocate_ui_with_layout(vec2(w, 10.0), Layout::top_down(Align::Center), |ui| {
+                        card_frame().inner_margin(Margin::symmetric(20, 14)).show(ui, |ui| {
+                            ui.set_width(w - 40.0);
+                            title(self, ui);
+                        });
+                    });
+                } else {
+                    title(self, ui);
+                }
             });
             ui.add_space(20.0);
             let width = ui.available_width().min(1000.0);
@@ -180,17 +193,24 @@ impl HearthApp {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.set_max_width(width);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(
-                            "Anyone with Hearth can host their own servers or join someone else's. Hosts keep running after you close \
-                             this window. With the private network, nothing on your computer is open to the internet.",
+                let note = |ui: &mut Ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Anyone with Hearth can host their own servers or join someone else's. Hosts keep running after you close \
+                                 this window. With the private network, nothing on your computer is open to the internet.",
+                            )
+                            .size(12.5)
+                            .color(c_muted()),
                         )
-                        .size(12.5)
-                        .color(c_muted()),
-                    )
-                    .wrap(),
-                );
+                        .wrap(),
+                    );
+                };
+                if theme().styled {
+                    card_frame().inner_margin(Margin::symmetric(20, 12)).show(ui, note);
+                } else {
+                    note(ui);
+                }
             });
             ui.add_space(24.0);
         });

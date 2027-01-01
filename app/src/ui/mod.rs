@@ -11,6 +11,7 @@ mod guests;
 mod home;
 mod looks;
 mod maker;
+mod material;
 mod meshui;
 mod messages;
 mod music;
@@ -20,6 +21,7 @@ mod pics;
 mod profile;
 mod server;
 mod session;
+mod scenes;
 mod shaders;
 mod skins;
 mod setup;
@@ -80,8 +82,8 @@ pub fn name_color(name: &str) -> Color32 {
     hash_color(name)
 }
 
-pub fn setup_style(ctx: &egui::Context, mono: bool) {
-    emoji::install_fonts(ctx, mono);
+pub fn setup_style(ctx: &egui::Context) {
+    emoji::install_fonts(ctx);
     theme::set_visuals(ctx);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 6.0);
@@ -125,7 +127,7 @@ pub fn logo(ui: &mut Ui, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let p = ui.painter();
     let bg = if resp.hovered() { c_accent() } else { c_card() };
-    p.rect(rect, corner((size * 0.3) as u8), bg, edge(), egui::StrokeKind::Inside);
+    p.rect(rect, corner((size * 0.3) as u8), bg, Stroke::NONE, egui::StrokeKind::Inside);
     let c = rect.center();
     let s = size * 0.32;
     let flame = |scale: f32, color: Color32| {
@@ -195,9 +197,7 @@ pub fn section_label(ui: &mut Ui, text: &str) {
 }
 
 pub fn card_frame() -> Frame {
-    // (A shadow would show through a see-through card.)
-    let fill = if theme().shadow == egui::Shadow::NONE { over(c_card()) } else { c_card() };
-    Frame::new().fill(fill).stroke(edge()).shadow(theme().shadow).corner_radius(corner(12)).inner_margin(Margin::same(20 - theme().edge.round() as i8))
+    Frame::new().fill(over(c_card())).corner_radius(corner(12)).inner_margin(Margin::same(20))
 }
 
 /// Decode a profile picture (base64 PNG).
@@ -331,6 +331,8 @@ pub struct HearthApp {
     fulls: HashMap<u64, TextureHandle>,
     /// Draws streams on the graphics card.
     video: video::VideoRenderer,
+    /// Draws the style of the app.
+    material: material::Material,
     avatar_tex: HashMap<u64, Option<TextureHandle>>,
     image_viewer: Option<u64>,
     share: Option<ShareHandle>,
@@ -520,8 +522,8 @@ impl HearthApp {
         if let Some(s) = std::env::var("HEARTH_TEST_SKIN").ok().filter(|_| screenshot.is_some()) {
             settings.app_skin = s;
         }
-        skins::theme_of(&settings).set_skin();
-        setup_style(&cc.egui_ctx, skins::skin(&settings.app_skin).mono);
+        skins::theme_of(&settings, true).set_skin();
+        setup_style(&cc.egui_ctx);
         let _ = media::capabilities(); // start checking encoders in the background
         std::thread::spawn(drafts::clear_old_pastes);
         std::thread::spawn(media::clear_old_unpacked);
@@ -582,6 +584,7 @@ impl HearthApp {
             thumbs: HashMap::new(),
             fulls: HashMap::new(),
             video: video::VideoRenderer::default(),
+            material: Default::default(),
             avatar_tex: HashMap::new(),
             image_viewer: None,
             share: None,
@@ -1625,7 +1628,19 @@ impl eframe::App for HearthApp {
         let setting_up = status.is_none() && (self.setup_is_page() || self.setup_undecided);
         // Behind everything. Nothing moves, and nothing shines through, behind a stream.
         let all = ui.max_rect();
-        if theme().over_background && !(self.page.is_none() && self.view == MainView::Stage && status.is_some()) {
+        let watching = self.page.is_none() && self.view == MainView::Stage && status.is_some();
+        let style = self.style_now();
+        let moving = self.moving(&ctx);
+        self.material.follow(&ctx);
+        if let Some(s) = style {
+            self.material.scene(ui, all, s, moving, watching);
+            if self.material.stirred(&ctx) && moving && !watching {
+                ctx.request_repaint();
+            } else if moving && !watching {
+                // Slow enough that 30 pictures a second look smooth.
+                ctx.request_repaint_after(Duration::from_millis(33));
+            }
+        } else if theme().over_background && !watching {
             self.paint_look(ui, all, &look, 0.0);
         } else {
             ui.painter().rect_filled(all, CornerRadius::ZERO, c_main());
@@ -1644,7 +1659,7 @@ impl eframe::App for HearthApp {
         match status {
             _ if self.page.is_some() && !setting_up => self.page_view(ui),
             None => {
-                egui::CentralPanel::default().frame(Frame::new().fill(c_main_bg())).show(ui, |ui| {
+                egui::CentralPanel::default().frame(Frame::new().fill(if theme().styled && !setting_up { Color32::TRANSPARENT } else { c_main_bg() })).show(ui, |ui| {
                     if self.setup_is_page() {
                         self.setup_page(ui)
                     } else if self.setup_undecided {
@@ -1680,6 +1695,9 @@ impl eframe::App for HearthApp {
         self.image_window(&ctx);
         self.drop_overlay(&ctx);
         self.toasts(&ctx);
+        if let Some(s) = style {
+            self.material.dress(&ctx, ui.layer_id(), s, moving);
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {

@@ -1,137 +1,81 @@
-//! How the app itself looks: ready-made skins to switch between (the 🎨 button, or Settings →
-//! Appearance). A skin is more than colours: corners, outlines, shadows, the font and what's behind
-//! everything change with it. Only you see yours; servers and profiles with a look of their own keep
-//! their colours.
+//! How the app itself looks: ready-made styles to switch between (the 🎨 button, or Settings →
+//! Appearance). Each has a scene that moves behind everything, a material for panels and buttons, and
+//! its own way to answer the pointer (see `scenes` and `material`). Only you see yours; servers and
+//! profiles with a look of their own keep that.
 
+use super::material::Style;
 use super::*;
 use crate::proto::Look;
-use egui::{pos2, Rect, Shadow};
+use egui::{pos2, Rect};
 
 pub struct Skin {
     /// What it's called in the settings file.
     pub id: &'static str,
     pub name: &'static str,
     pub about: &'static str,
+    /// The page and the accent; the other colours follow from them.
     base: Option<[u8; 3]>,
     accent: Option<[u8; 3]>,
+    /// Behind everything when the graphics card can't draw the scene.
     gradient: Option<[[u8; 3]; 2]>,
-    effect: &'static str,
-    amount: u8,
-    solid: f32,
     round: f32,
-    edge: f32,
-    edge_ink: f32,
-    edge_accent: f32,
-    shadow: Shadow,
-    /// Everything in the fixed-width font.
-    pub mono: bool,
+    pub style: Option<Style>,
 }
 
-const PLAIN: Skin = Skin {
-    id: "classic",
-    name: "Classic",
-    about: "Plain and dark, as Hearth always was",
-    base: None,
-    accent: None,
-    gradient: None,
-    effect: "",
-    amount: 50,
-    solid: 0.86,
-    round: 1.0,
-    edge: 0.0,
-    edge_ink: 0.16,
-    edge_accent: 0.0,
-    shadow: Shadow::NONE,
-    mono: false,
-};
-
-pub const DEFAULT: &str = "ember";
+pub const DEFAULT: &str = "aero";
 
 pub const SKINS: &[Skin] = &[
     Skin {
-        id: "ember",
-        name: "Ember",
-        about: "Firelight: warm, round and softly glowing",
-        base: Some([0x26, 0x1b, 0x1c]),
-        accent: Some([0xff, 0x8f, 0x45]),
-        gradient: Some([[0x54, 0x28, 0x20], [0x16, 0x10, 0x18]]),
-        solid: 0.74,
-        round: 1.35,
-        edge: 1.0,
-        edge_accent: 0.18,
-        ..PLAIN
+        id: "aero",
+        name: "Frutiger Aero",
+        about: "Blue sky, green hills, soap bubbles and glossy glass",
+        base: Some([0xe4, 0xf3, 0xfb]),
+        accent: Some([0x0a, 0x78, 0xcc]),
+        gradient: Some([[0x8f, 0xd2, 0xfa], [0xd6, 0xf5, 0xc4]]),
+        round: 0.9,
+        style: Some(Style::Aero),
     },
     Skin {
-        id: "glass",
-        name: "Glass",
-        about: "See-through panels over a starry night",
-        base: Some([0x17, 0x1b, 0x36]),
-        accent: Some([0x8b, 0x9c, 0xff]),
-        gradient: Some([[0x3b, 0x2a, 0x78], [0x0a, 0x1c, 0x38]]),
-        effect: "stars",
-        amount: 40,
-        solid: 0.52,
-        round: 1.6,
-        edge: 1.0,
-        edge_accent: 0.25,
-        ..PLAIN
+        id: "liquid",
+        name: "Liquid Glass",
+        about: "Clear glass that bends the colours flowing behind it",
+        base: Some([0x12, 0x16, 0x2a]),
+        accent: Some([0x2b, 0x86, 0xf2]),
+        gradient: Some([[0x1a, 0x2c, 0x7a], [0x5a, 0x1c, 0x62]]),
+        round: 1.8,
+        style: Some(Style::Liquid),
     },
     Skin {
-        id: "terminal",
-        name: "Terminal",
-        about: "Green on black, square, fixed-width",
-        base: Some([0x0a, 0x10, 0x0c]),
-        accent: Some([0x4a, 0xf2, 0x8a]),
-        effect: "scanlines",
-        solid: 0.8,
+        id: "y2k",
+        name: "Y2K Chrome",
+        about: "Liquid metal, gel buttons and sparkles",
+        base: Some([0xe6, 0xea, 0xf5]),
+        accent: Some([0x6a, 0x4d, 0xf0]),
+        gradient: Some([[0xc4, 0xd0, 0xee], [0xf2, 0xea, 0xfa]]),
+        round: 1.7,
+        style: Some(Style::Chrome),
+    },
+    Skin {
+        id: "retro95",
+        name: "Retro 95",
+        about: "Chunky grey windows over a pixel sky",
+        base: Some([0xe9, 0xe7, 0xe2]),
+        accent: Some([0x10, 0x20, 0x90]),
+        gradient: Some([[0x5a, 0xa0, 0xdc], [0xc8, 0xe2, 0xf6]]),
         round: 0.0,
-        edge: 1.0,
-        edge_accent: 0.4,
-        mono: true,
-        ..PLAIN
+        style: Some(Style::Retro),
     },
     Skin {
-        id: "synthwave",
-        name: "Synthwave",
-        about: "A neon sunset that never ends",
-        base: Some([0x1a, 0x10, 0x2e]),
-        accent: Some([0xff, 0x4f, 0xc8]),
-        gradient: Some([[0x12, 0x0a, 0x2c], [0x3e, 0x12, 0x52]]),
-        effect: "sunset",
-        amount: 22,
-        solid: 0.7,
-        round: 0.45,
-        edge: 1.5,
-        edge_accent: 0.6,
-        ..PLAIN
+        id: "lava",
+        name: "Lava Lamp",
+        about: "Warm wax rising slowly, and buttons like jelly",
+        base: Some([0x2c, 0x12, 0x28]),
+        accent: Some([0xff, 0x8a, 0x30]),
+        gradient: Some([[0x4a, 0x10, 0x40], [0x8a, 0x24, 0x30]]),
+        round: 2.0,
+        style: Some(Style::Lava),
     },
-    Skin {
-        id: "comic",
-        name: "Comic",
-        about: "Ink outlines and hard shadows on paper",
-        base: Some([0xfb, 0xf3, 0xdf]),
-        accent: Some([0xe2, 0x3d, 0x2e]),
-        effect: "dots",
-        solid: 0.96,
-        round: 0.5,
-        edge: 1.5,
-        edge_ink: 0.9,
-        shadow: Shadow { offset: [5, 5], blur: 0, spread: 0, color: Color32::from_rgb(0x20, 0x1c, 0x1a) },
-        ..PLAIN
-    },
-    Skin {
-        id: "cloud",
-        name: "Cloud",
-        about: "Light and airy, with soft shadows",
-        base: Some([0xf1, 0xf5, 0xfc]),
-        accent: Some([0x3b, 0x6f, 0xf0]),
-        gradient: Some([[0xd6, 0xe6, 0xff], [0xfb, 0xee, 0xf8]]),
-        solid: 0.72,
-        round: 1.6,
-        shadow: Shadow { offset: [0, 4], blur: 20, spread: 0, color: Color32::from_rgba_premultiplied(4, 7, 14, 34) },
-        ..PLAIN
-    },
-    PLAIN,
+    Skin { id: "classic", name: "Classic", about: "Plain and dark, as Hearth always was", base: None, accent: None, gradient: None, round: 1.0, style: None },
 ];
 
 /// A skin by its name in the settings (the usual one, if a newer Hearth wrote something else there).
@@ -140,129 +84,94 @@ pub fn skin(id: &str) -> &'static Skin {
 }
 
 impl Skin {
-    /// Its colours and background, perhaps with another accent.
-    fn look(&self, accent: Option<[u8; 3]>) -> Look {
-        Look {
-            base: self.base,
-            accent: accent.or(self.accent),
-            gradient: self.gradient,
-            dim: 0,
-            effect: self.effect.to_string(),
-            amount: self.amount,
-            effect_color: accent.filter(|_| matches!(self.effect, "scanlines" | "sunset")),
-            ..Default::default()
-        }
+    /// Its colours, perhaps with another accent. `works`: the graphics card draws the rest.
+    fn look(&self, accent: Option<[u8; 3]>, works: bool) -> Look {
+        Look { base: self.base, accent: accent.or(self.accent), gradient: self.gradient.filter(|_| !works), dim: 0, ..Default::default() }
     }
 
-    fn theme(&self, accent: Option<[u8; 3]>) -> Theme {
+    pub(super) fn theme(&self, accent: Option<[u8; 3]>) -> Theme {
         // Worked out from Hearth's own, not from whichever skin is on now.
         let before = theme::replace_skin(HEARTH);
-        let t = Theme::from_look(&self.look(accent));
+        let t = Theme::from_look(&self.look(accent, true));
         theme::replace_skin(before);
-        let Skin { solid, round, edge, edge_ink, edge_accent, shadow, .. } = *self;
-        let mut t = Theme { solid, round, edge, edge_ink, edge_accent, shadow, ..t };
-        if self.id == "comic" {
-            // White boxes on coloured paper.
-            (t.card, t.line) = (Color32::from_rgb(0xff, 0xfd, 0xf7), t.text);
+        if self.style.is_none() {
+            return t;
         }
-        t
+        // Quiet text has more to stand out from here, and no two surfaces may have the same colour.
+        Theme { round: self.round, styled: true, over_background: true, muted: mix(t.muted, t.text, 0.45), hover: theme::mark(t.hover, 4), ..t }
     }
 }
 
-pub fn theme_of(s: &Settings) -> Theme {
-    skin(&s.app_skin).theme(s.app_accent)
+pub fn theme_of(s: &Settings, works: bool) -> Theme {
+    let t = skin(&s.app_skin).theme(s.app_accent);
+    Theme { styled: t.styled && works, ..t }
 }
 
 /// What a server chose, on top of the app's skin: all of the skin if it chose nothing, and the
 /// skin with its accent if it chose only that.
-pub fn over_skin(look: Look, s: &Settings) -> Look {
+pub fn over_skin(look: Look, s: &Settings, works: bool) -> Look {
     if look.base.is_some() || look.has_background() || effects::known(&look.effect) {
         return look;
     }
-    skin(&s.app_skin).look(look.accent.or(s.app_accent))
-}
-
-/// Firelight behind the title of the home screen.
-pub fn glow(ui: &Ui) {
-    let t = theme();
-    if !t.over_background || !t.dark {
-        return;
-    }
-    let (c, r) = (pos2(ui.max_rect().center().x, ui.cursor().top() + 40.0), vec2(360.0, 150.0));
-    let mut m = egui::Mesh::default();
-    m.colored_vertex(c, t.accent.gamma_multiply(0.2));
-    for (ring, a) in [(0.5f32, 0.08), (1.0, 0.0)] {
-        for i in 0..48 {
-            let (sin, cos) = (i as f32 / 48.0 * std::f32::consts::TAU).sin_cos();
-            m.colored_vertex(c + vec2(cos * r.x, sin * r.y) * ring, t.accent.gamma_multiply(a));
-        }
-    }
-    for i in 0..48u32 {
-        let j = (i + 1) % 48;
-        m.add_triangle(0, 1 + i, 1 + j);
-        m.add_triangle(1 + i, 49 + i, 49 + j);
-        m.add_triangle(1 + i, 1 + j, 49 + j);
-    }
-    ui.painter().add(egui::Shape::mesh(m));
-}
-
-/// A small picture of a skin: its background, a card with a line of text, and a button.
-fn sample(ui: &Ui, rect: Rect, s: &Skin, t: &Theme) {
-    let p = ui.painter_at(rect.expand(1.0));
-    let [a, b] = s.gradient.map_or([t.main, t.main], |g| g.map(from_rgb));
-    p.add(pics::rounded(rect, 8.0, None, |q| (pos2(0.0, 0.0), mix(a, b, (q.y - rect.top()) / rect.height()))));
-    let round = |r: f32| CornerRadius::same((r * t.round) as u8);
-    let rail = Rect::from_min_size(rect.min + vec2(7.0, 7.0), vec2(8.0, rect.height() - 14.0));
-    p.rect_filled(rail, round(3.0), t.rail);
-    let card = Rect::from_min_max(pos2(rail.right() + 6.0, rect.top() + 7.0), rect.max - vec2(10.0, 9.0));
-    if s.shadow.blur == 0 && s.shadow != Shadow::NONE {
-        p.rect_filled(card.translate(vec2(2.5, 2.5)), round(5.0), s.shadow.color);
-    }
-    let line = if t.edge > 0.0 { Stroke::new(t.edge.min(1.5), mix(mix(t.card, t.text, t.edge_ink), t.accent, t.edge_accent)) } else { Stroke::NONE };
-    p.rect(card, round(5.0), t.card, line, egui::StrokeKind::Inside);
-    p.rect_filled(Rect::from_min_size(card.min + vec2(7.0, 8.0), vec2(card.width() * 0.5, 4.0)), round(2.0), t.text);
-    p.rect_filled(Rect::from_min_size(card.min + vec2(7.0, 16.0), vec2(card.width() * 0.34, 3.0)), round(1.5), t.muted);
-    p.rect_filled(Rect::from_min_size(card.right_bottom() - vec2(31.0, 16.0), vec2(24.0, 9.0)), round(3.0), t.accent);
+    skin(&s.app_skin).look(look.accent.or(s.app_accent), works)
 }
 
 impl HearthApp {
     /// Change how the app looks, from now on.
     fn set_skin(&mut self, ctx: &egui::Context, id: &str) {
-        let before = skin(&self.settings.app_skin).mono;
         if self.settings.app_skin != id {
             self.settings.app_skin = id.to_string();
             // An accent goes with the skin it was picked for.
             self.settings.app_accent = None;
         }
         self.show_skin();
-        if skin(id).mono != before {
-            emoji::install_fonts(ctx, skin(id).mono);
-        }
         self.settings.save();
         ctx.request_repaint();
     }
 
     fn show_skin(&self) {
-        theme_of(&self.settings).set_skin();
+        theme_of(&self.settings, self.material.works()).set_skin();
     }
 
-    /// The skins as cards, in Settings → Appearance.
+    /// The style everything on screen is drawn in, if there is one.
+    pub(super) fn style_now(&self) -> Option<Style> {
+        if !self.material.works() {
+            // (It may just have turned out.)
+            self.show_skin();
+            return None;
+        }
+        skin(&self.settings.app_skin).style.filter(|_| theme().styled && theme().over_background)
+    }
+
+    /// The skins as moving pictures, in Settings → Appearance.
     pub(super) fn skin_cards(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let mut pick = None;
+        let moving = self.moving(&ctx);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
             for s in SKINS {
                 let on = s.id == skin(&self.settings.app_skin).id;
                 let t = s.theme(if on { self.settings.app_accent } else { None });
-                let (rect, resp) = ui.allocate_exact_size(vec2(122.0, 84.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(188.0, 118.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, s.name));
-                let pic = Rect::from_min_size(rect.min, vec2(rect.width(), 62.0));
-                sample(ui, pic, s, &t);
-                if on || resp.hovered() || resp.has_focus() {
-                    ui.painter().rect_stroke(pic, CornerRadius::same(8), Stroke::new(2.0, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
+                let pic = Rect::from_min_size(rect.min, vec2(rect.width(), 94.0));
+                let p = ui.painter();
+                let [a, b] = s.gradient.map_or([t.main, t.main], |g| g.map(from_rgb));
+                p.add(pics::rounded(pic, 0.0, None, |q| (pos2(0.0, 0.0), mix(a, b, (q.y - pic.top()) / pic.height()))));
+                if let Some(style) = s.style {
+                    self.material.sample(ui, pic, style, moving);
                 }
-                ui.painter().text(pos2(rect.left() + 2.0, rect.bottom() - 9.0), Align2::LEFT_CENTER, s.name, FontId::proportional(13.0), if on { c_accent() } else { c_text() });
+                let round = |r: f32| CornerRadius::same((r * t.round) as u8);
+                let card = Rect::from_center_size(pic.center(), vec2(118.0, 54.0));
+                p.rect(card, round(7.0), t.card.gamma_multiply(0.80), Stroke::new(1.0, t.text.gamma_multiply(0.25)), egui::StrokeKind::Inside);
+                p.rect_filled(Rect::from_min_size(card.min + vec2(11.0, 11.0), vec2(58.0, 5.0)), round(2.0), t.text);
+                p.rect_filled(Rect::from_min_size(card.min + vec2(11.0, 21.0), vec2(40.0, 4.0)), round(2.0), t.muted);
+                p.rect_filled(Rect::from_min_size(card.right_bottom() - vec2(45.0, 22.0), vec2(34.0, 12.0)), round(6.0), t.accent);
+                if on || resp.hovered() || resp.has_focus() {
+                    p.rect_stroke(pic, CornerRadius::same(2), Stroke::new(2.5, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
+                }
+                p.text(pos2(rect.left() + 2.0, rect.bottom() - 11.0), Align2::LEFT_CENTER, s.name, FontId::proportional(13.5), if on { c_accent() } else { c_text() });
                 if resp.on_hover_text(s.about).clicked() {
                     pick = Some(s.id);
                 }
@@ -274,7 +183,7 @@ impl HearthApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label("Accent colour");
-            let now = theme_of(&self.settings).accent;
+            let now = theme().accent;
             let mut c = self.settings.app_accent.unwrap_or([now.r(), now.g(), now.b()]);
             let mut changed = ui.color_edit_button_srgb(&mut c).changed();
             if changed {
@@ -332,24 +241,15 @@ mod tests {
         for s in SKINS {
             let t = s.theme(None);
             for on in [t.main, t.side, t.card, t.input, t.panel, t.rail] {
-                assert!(contrast(t.text, on) >= 4.5, "{}: text {}", s.id, contrast(t.text, on));
-                assert!(contrast(t.muted, on) >= 3.0, "{}: muted {}", s.id, contrast(t.muted, on));
+                assert!(contrast(t.text, on) >= 7.0, "{}: text {}", s.id, contrast(t.text, on));
+                assert!(contrast(t.muted, on) >= if s.style.is_some() { 5.0 } else { 3.0 }, "{}: muted {}", s.id, contrast(t.muted, on));
             }
-            // See-through cards, where the background is furthest from their own colour.
-            for g in s.gradient.into_iter().flatten().map(from_rgb) {
-                let seen = mix(g, t.card, s.solid);
-                assert!(contrast(t.text, seen) >= 4.5, "{}: text over {g:?} {}", s.id, contrast(t.text, seen));
-                assert!(contrast(t.muted, seen) >= 3.0, "{}: muted over {g:?} {}", s.id, contrast(t.muted, seen));
-                assert!(contrast(t.text, g) >= 4.5 && contrast(t.muted, g) >= 3.0, "{}: on the page {g:?} {}", s.id, contrast(t.muted, g));
-            }
-            assert!(s.effect.is_empty() || effects::known(s.effect), "{}", s.id);
             assert_eq!(SKINS.iter().filter(|o| o.id == s.id).count(), 1);
+            // What's drawn is the skin as it was made.
+            t.set_skin();
+            assert_eq!(Theme::from_look(&s.look(None, true)), t, "{}", s.id);
+            HEARTH.set_skin();
         }
-        // What's drawn is the skin as it was made, white boxes and all.
-        let comic = skin("comic").theme(None);
-        comic.set_skin();
-        assert_eq!(Theme { over_background: false, ..Theme::from_look(&skin("comic").look(None)) }, Theme { over_background: false, ..comic });
-        HEARTH.set_skin();
         assert_eq!(skin("classic").theme(None), HEARTH);
         assert_eq!(skin(DEFAULT).id, DEFAULT);
         assert_eq!(skin("from the future").id, DEFAULT);
@@ -357,10 +257,16 @@ mod tests {
 
     #[test]
     fn servers_keep_their_own_look() {
-        let s = Settings { app_skin: "cloud".into(), ..Default::default() };
+        let s = Settings { app_skin: "liquid".into(), ..Default::default() };
         let red = Look { base: Some([40, 0, 0]), ..Default::default() };
-        assert_eq!(over_skin(red.clone(), &s), red);
-        assert_eq!(over_skin(Look::default(), &s), skin("cloud").look(None));
-        assert_eq!(over_skin(Look { accent: Some([1, 2, 3]), ..Default::default() }, &s).accent, Some([1, 2, 3]));
+        assert_eq!(over_skin(red.clone(), &s, true), red);
+        assert_eq!(over_skin(Look::default(), &s, true), skin("liquid").look(None, true));
+        assert_eq!(over_skin(Look { accent: Some([1, 2, 3]), ..Default::default() }, &s, true).accent, Some([1, 2, 3]));
+        // And aren't drawn in the app's material, while plain profiles are.
+        theme_of(&s, true).set_skin();
+        assert!(!Theme::from_look(&red).styled);
+        assert!(Theme::from_look(&Look::default()).styled);
+        assert!(!theme_of(&s, false).styled);
+        HEARTH.set_skin();
     }
 }

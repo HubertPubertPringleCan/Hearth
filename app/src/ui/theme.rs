@@ -26,17 +26,10 @@ pub struct Theme {
     pub dark: bool,
     /// A background is drawn behind the page: the panels over it are see-through.
     pub over_background: bool,
-    /// How solid those panels are, 0..1.
-    pub solid: f32,
     /// Corners: 1.0 is Hearth's own roundness, 0.0 is square.
     pub round: f32,
-    /// How thick the outline of cards and buttons is, how much of the text's colour is in it, and
-    /// how much of the accent.
-    pub edge: f32,
-    pub edge_ink: f32,
-    pub edge_accent: f32,
-    /// Under cards.
-    pub shadow: egui::Shadow,
+    /// Panels, cards and buttons are redrawn in the style's material (see `material`).
+    pub styled: bool,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -59,12 +52,8 @@ pub const HEARTH: Theme = Theme {
     line: rgb(0x34, 0x36, 0x3d),
     dark: true,
     over_background: false,
-    solid: 0.86,
     round: 1.0,
-    edge: 0.0,
-    edge_ink: 0.16,
-    edge_accent: 0.0,
-    shadow: egui::Shadow::NONE,
+    styled: false,
 };
 
 thread_local! {
@@ -85,28 +74,30 @@ colors!(
     c_accent accent, c_accent_dark accent_dark, c_on_accent on_accent, c_panel panel, c_line line
 );
 
-/// The chat's own colour: nothing when a background shows through.
+/// The chat's own colour: nothing when a background shows through (a style has frosted glass there).
 pub fn c_main_bg() -> Color32 {
+    if theme().styled && theme().over_background {
+        return mark(c_main(), 2);
+    }
     if theme().over_background { Color32::TRANSPARENT } else { c_main() }
+}
+
+/// How solid panels over a background are.
+pub const SOLID: f32 = 0.86;
+
+/// The same colour to the eye, but one the material can tell from it.
+pub fn mark(c: Color32, n: u8) -> Color32 {
+    Color32::from_rgb(c.r(), c.g(), c.b() ^ n)
 }
 
 /// Side panels, the top bar and the user area over a background let a little of it through.
 pub fn over(c: Color32) -> Color32 {
-    if theme().over_background { c.gamma_multiply(theme().solid) } else { c }
+    if theme().over_background { c.gamma_multiply(SOLID) } else { c }
 }
 
 /// Round corners, as round as the skin has them. `r` is what they are in Hearth's own.
 pub fn corner(r: u8) -> egui::CornerRadius {
     egui::CornerRadius::same((r as f32 * theme().round).round().min(255.0) as u8)
-}
-
-/// The outline of cards and buttons, if the skin has one.
-pub fn edge() -> Stroke {
-    let t = theme();
-    if t.edge == 0.0 {
-        return Stroke::NONE;
-    }
-    Stroke::new(t.edge, mix(mix(t.card, t.text, t.edge_ink), t.accent, t.edge_accent))
 }
 
 /// Green that can be read here (on light pages it's darker).
@@ -171,6 +162,10 @@ impl Theme {
     pub fn from_look(look: &Look) -> Theme {
         let mut t = SKIN.get();
         t.over_background = look.has_background() || super::effects::known(&look.effect);
+        // A look with a page or a background of its own isn't drawn in the app's style.
+        let of_style = look.base.is_some_and(|b| from_rgb(b) == t.main);
+        t.styled &= !t.over_background && (look.base.is_none() || of_style);
+        t.over_background |= t.styled && of_style;
         // (The skin's own page colour: its surfaces are there already.)
         if let Some(b) = look.base.filter(|b| from_rgb(*b) != t.main) {
             let b = from_rgb(b);
@@ -270,16 +265,6 @@ fn visuals() -> egui::Visuals {
     v.widgets.hovered.bg_fill = t.hover;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, if t == HEARTH { rgb(0x55, 0x57, 0x60) } else { shade(0.24) });
     v.menu_corner_radius = corner(8);
-    if t.edge > 0.0 {
-        v.window_stroke = edge();
-        v.widgets.inactive.bg_stroke = edge();
-        v.widgets.hovered.bg_stroke = Stroke::new(t.edge, t.accent);
-        v.widgets.active.bg_stroke = Stroke::new(t.edge, t.accent);
-        v.widgets.open.bg_stroke = Stroke::new(t.edge, t.accent);
-    }
-    if t.shadow != egui::Shadow::NONE {
-        v.window_shadow = t.shadow;
-    }
     if t != HEARTH {
         // Title bars of windows.
         v.widgets.open.weak_bg_fill = t.side;
@@ -287,6 +272,13 @@ fn visuals() -> egui::Visuals {
     }
     v.widgets.active.weak_bg_fill = t.accent_dark;
     v.widgets.active.bg_fill = t.accent;
+    if t.styled {
+        // Told apart by `material`.
+        v.widgets.inactive.weak_bg_fill = mark(t.input, 1);
+        v.widgets.hovered.weak_bg_fill = mark(t.hover, 1);
+        v.widgets.active.weak_bg_fill = mark(t.accent_dark, 1);
+        v.widgets.hovered.bg_stroke = Stroke::NONE;
+    }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.line);
     v
 }

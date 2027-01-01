@@ -16,15 +16,7 @@ pub const ALL: &[(&str, &str, [u8; 3])] = &[
     ("confetti", "Confetti", [0xff, 0xd1, 0x4a]),
     ("petals", "Petals", [0xff, 0xb7, 0xd5]),
     ("aurora", "Aurora", [0x5c, 0xf0, 0xb0]),
-    ("dots", "Dots", [0x80, 0x80, 0x80]),
-    ("scanlines", "Scanlines", [0x4a, 0xf2, 0x8a]),
-    ("sunset", "Sunset grid", [0xff, 0x4f, 0xc8]),
 ];
-
-/// Patterns that stand still: they stay when moving things are turned off.
-pub fn still(name: &str) -> bool {
-    matches!(name, "dots" | "scanlines")
-}
 
 pub fn known(name: &str) -> bool {
     !name.is_empty() && ALL.iter().any(|e| e.0 == name)
@@ -183,67 +175,6 @@ pub fn shapes(rect: Rect, name: &str, color: [u8; 3], amount: u8, time: f64) -> 
                     }
                 }
                 out.push(Shape::mesh(m));
-            }
-        }
-        "dots" => {
-            // Larger towards the bottom right, as in printed comics. Few enough on any screen.
-            let step = (rect.area() / 700.0).sqrt().max(26.0);
-            let (cols, rows) = ((w / step) as u32, (h / step) as u32);
-            for (x, y) in (0..rows).flat_map(|y| (0..cols).map(move |x| (x, y))) {
-                let (fx, fy) = ((x as f32 + 0.5 + (y % 2) as f32 * 0.5) * step / w, (y as f32 + 0.5) * step / h);
-                let k = (fx * 0.5 + fy * 0.5).min(1.0);
-                out.push(Shape::circle_filled(at(fx.min(0.999), fy), 0.8 + 3.0 * k * k, fade(c, 0.06 + amount as f32 / 100.0 * 0.3 * k)));
-            }
-        }
-        "scanlines" => {
-            // One mesh: the lines of an old screen, and a little light in the middle.
-            let mut m = egui::Mesh::default();
-            m.colored_vertex(rect.center(), fade(c, 0.07));
-            for i in 0..=24u32 {
-                let a = i as f32 / 24.0 * std::f32::consts::TAU;
-                let p = rect.center() + vec2(a.cos() * w, a.sin() * h) * 0.5;
-                m.colored_vertex(p, Color32::TRANSPARENT);
-                if i > 0 {
-                    m.add_triangle(0, i, i + 1);
-                }
-            }
-            let mut y = rect.top();
-            while y + 1.0 < rect.bottom() {
-                m.add_colored_rect(Rect::from_min_size(pos2(rect.left(), y), vec2(w, 1.0)), fade(c, 0.015 + amount as f32 / 100.0 * 0.05));
-                y += 4.0;
-            }
-            out.push(Shape::mesh(m));
-        }
-        "sunset" => {
-            // A sun going down behind a floor of lines that comes towards you.
-            let horizon = rect.top() + h * 0.62;
-            let strength = 0.15 + amount as f32 / 100.0 * 0.6;
-            let (mid, r) = (rect.center().x, (w.min(h) * 0.26).min(260.0));
-            let low = Color32::from_rgb(0xff, 0xb3, 0x4d);
-            let bands = 36u32;
-            for i in 0..bands {
-                let (a, b) = (i as f32 / bands as f32, (i as f32 + 1.0) / bands as f32);
-                // Gaps that widen towards the horizon.
-                if i > bands / 2 && i % 4 < (i - bands / 2) / 5 {
-                    continue;
-                }
-                let half = |k: f32| r * (1.0 - (1.0 - k).powi(2)).max(0.0).sqrt();
-                let y = |k: f32| horizon - r + r * k;
-                let col = fade(super::theme::mix(low, c, a), strength * 0.75);
-                out.push(Shape::convex_polygon(vec![pos2(mid - half(a), y(a)), pos2(mid + half(a), y(a)), pos2(mid + half(b), y(b)), pos2(mid - half(b), y(b))], col, Stroke::NONE));
-            }
-            out.push(Shape::line_segment([pos2(rect.left(), horizon), pos2(rect.right(), horizon)], Stroke::new(1.5, fade(c, strength))));
-            for i in -14..=14i32 {
-                let (x0, x1) = (mid + i as f32 * w * 0.035, mid + i as f32 * w * 0.16);
-                // Cut off at the sides.
-                let k = if x1 < rect.left() { (x0 - rect.left()) / (x0 - x1) } else if x1 > rect.right() { (rect.right() - x0) / (x1 - x0) } else { 1.0 };
-                out.push(Shape::line_segment([pos2(x0, horizon), pos2(x0 + (x1 - x0) * k, horizon + (rect.bottom() - horizon) * k)], Stroke::new(1.0, fade(c, strength * 0.5))));
-            }
-            let roll = (time / 3.0).fract() as f32;
-            for i in 0..12 {
-                let k = ((i as f32 + roll) / 12.0).powf(2.4);
-                let y = horizon + (rect.bottom() - horizon) * k;
-                out.push(Shape::line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, fade(c, strength * (0.1 + 0.6 * k)))));
             }
         }
         _ => {}

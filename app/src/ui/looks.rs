@@ -116,7 +116,7 @@ impl HearthApp {
     /// What's on screen as it should look: the server's own look, or the one being tried out, or
     /// else the app's skin.
     pub(super) fn server_look(&self) -> Look {
-        skins::over_skin(self.own_look(), &self.settings)
+        skins::over_skin(self.own_look(), &self.settings, self.material.works())
     }
 
     /// What the server on screen chose for itself: nothing, when the app's skin is to be seen.

@@ -138,7 +138,7 @@ impl HearthApp {
         if open && self.setup.is_none() {
             self.new_setup(false, true);
         }
-        let stroke = if !open && theme().edge > 0.0 { edge() } else { Stroke::new(1.5, if open { c_accent() } else { c_input() }) };
+        let stroke = Stroke::new(1.5, if open { c_accent() } else { c_input() });
         let mut toggle = false;
         card_frame().stroke(stroke).inner_margin(Margin::same(24)).show(ui, |ui| {
             ui.set_width(w - 51.0);

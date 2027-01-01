@@ -35,7 +35,16 @@ Hearth's own sounds (joining, leaving, streams, mute, deafen, messages) can be t
 
 ## Looks
 
-The 🎨 button at the bottom left changes how the whole app looks: **Ember**, **Glass**, **Terminal**, **Synthwave**, **Comic**, **Cloud**, or **Classic**, the plain dark one from before. Settings → Appearance shows them as pictures and has an accent colour of your own. Only you see it. Servers and profiles with a look of their own keep their colours, unless you turn that off there.
+The 🎨 button at the bottom left changes how the whole app looks and moves:
+
+- **Frutiger Aero:** blue sky, green hills and soap bubbles that make way for the pointer, with glossy glass in front.
+- **Liquid Glass:** clear panels that bend the colours flowing behind them, with edges that catch the light where you point.
+- **Y2K Chrome:** liquid metal, gel buttons and sparkles.
+- **Retro 95:** chunky grey windows over a pixel sky.
+- **Lava Lamp:** slow warm wax, and buttons like jelly.
+- **Classic:** plain and dark, as before.
+
+Settings → Appearance shows them all moving, and has an accent colour of your own. Only you see your choice. Servers and profiles with a look of their own keep it, unless you turn that off there. Everything rests while you're in another window or watching a stream; "Moving backgrounds and effects" stops it altogether.
 
 ## Watching streams
 
