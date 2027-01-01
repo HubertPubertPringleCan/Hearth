@@ -217,9 +217,13 @@ pub struct Settings {
     pub app_accent: Option<[u8; 3]>,
     /// The Classic look as it was changed.
     pub classic: crate::ui::classic::Classic,
+    /// Classic looks saved under a name.
+    pub classic_saved: Vec<crate::ui::classic::Saved>,
     /// Backgrounds may move, and servers may have a look of their own.
     pub show_effects: bool,
     pub show_themes: bool,
+    /// The small bar Hearth becomes while you play.
+    pub game: crate::ui::game::GameMode,
     /// Stay connected to every saved server, so going from one to another takes no time.
     pub stay_connected: bool,
     /// The setup guide on the home screen is unfolded.
@@ -311,8 +315,10 @@ impl Default for Settings {
             app_skin: crate::ui::SKIN_DEFAULT.into(),
             app_accent: None,
             classic: Default::default(),
+            classic_saved: vec![],
             show_effects: true,
             show_themes: true,
+            game: Default::default(),
             stay_connected: true,
             guide_open: false,
             test_video: Default::default(),
@@ -371,9 +377,9 @@ fn path() -> PathBuf {
 }
 
 /// The settings that go with the account.
-const PERSONAL: [&str; 27] = [
+const PERSONAL: [&str; 29] = [
     "camera", "noise", "profile", "quality", "share_sound", "remember_screen", "show_preview", "gate_db", "out_volume", "voice_volumes", "stream_volumes", "stream", "notify",
-    "notify_sound", "cues", "cue_volume", "cue_choices", "music_volume", "emojis", "recent_emojis", "app_skin", "app_accent", "classic", "show_effects", "show_themes", "sounds", "sound_volume",
+    "notify_sound", "cues", "cue_volume", "cue_choices", "music_volume", "emojis", "recent_emojis", "app_skin", "app_accent", "classic", "classic_saved", "show_effects", "show_themes", "game", "sounds", "sound_volume",
 ];
 /// Folders that go with the account.
 const FOLDERS: [&str; 2] = ["sounds", "dm"];

@@ -38,6 +38,28 @@ pub struct Font {
     pub index: u32,
 }
 
+/// A Classic look kept under a name.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct Saved {
+    pub name: String,
+    pub classic: Classic,
+}
+
+/// Keep a look under a name, in place of the one that had it.
+fn save_as(all: &mut Vec<Saved>, name: &str, classic: &Classic) {
+    let s = Saved { name: name.to_string(), classic: classic.clone() };
+    match all.iter_mut().find(|o| o.name == name) {
+        Some(o) => *o = s,
+        None => all.push(s),
+    }
+}
+
+/// A name no saved look has yet.
+fn free_name(all: &[Saved]) -> String {
+    (1..).map(|i| format!("My look {i}")).find(|n| all.iter().all(|s| s.name != *n)).unwrap()
+}
+
 /// The fixed-width font Hearth brings along.
 const MONO: &str = "Hack";
 
@@ -194,6 +216,73 @@ impl HearthApp {
         set_sizes(ctx, c);
     }
 
+    /// The looks you saved, and saving the one that's on.
+    fn saved_looks(&mut self, ui: &mut Ui, c: &mut Classic) {
+        section_label(ui, "YOUR OWN");
+        let all = self.settings.classic_saved.clone();
+        let (mut replace, mut delete) = (None, None);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for (i, s) in all.iter().enumerate() {
+                let t = s.classic.theme(None);
+                let on = s.classic == *c;
+                let (rect, resp) = ui.allocate_exact_size(vec2(118.0, 52.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &s.name));
+                let look = Look { base: Some([t.main.r(), t.main.g(), t.main.b()]), effect: String::new(), ..s.classic.look.clone() };
+                self.paint_look(ui, rect, &look, 8.0);
+                ui.painter().circle_filled(rect.left_top() + vec2(16.0, 17.0), 6.0, t.accent);
+                let name = egui::WidgetText::from(RichText::new(&s.name).size(12.0).color(t.text)).into_galley(ui, Some(egui::TextWrapMode::Truncate), 100.0, FontId::proportional(12.0));
+                ui.painter().galley(egui::pos2(rect.left() + 9.0, rect.bottom() - 7.0 - name.size().y), name, t.text);
+                if on || resp.hovered() || resp.has_focus() {
+                    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.0, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
+                }
+                // (After the card, so that it lies on top of it.)
+                let dots = ui.interact(egui::Rect::from_min_size(rect.right_top() + vec2(-30.0, 4.0), vec2(26.0, 22.0)), resp.id.with("more"), Sense::click());
+                dots.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("More about {}", s.name)));
+                if dots.hovered() || dots.has_focus() {
+                    ui.painter().rect_filled(dots.rect, CornerRadius::same(5), t.text.gamma_multiply(0.2));
+                }
+                for k in [-1.0, 0.0, 1.0] {
+                    ui.painter().circle_filled(dots.rect.center() + vec2(k * 5.0, 0.0), 1.6, t.text);
+                }
+                egui::Popup::menu(&dots).show(|ui| {
+                    if ui.add_enabled(!on, egui::Button::new("Replace with what's on now")).clicked() {
+                        replace = Some(s.name.clone());
+                    }
+                    if ui.button(RichText::new("Delete").color(c_live())).clicked() {
+                        delete = Some(i);
+                    }
+                });
+                if resp.on_hover_text(&s.name).clicked() {
+                    *c = s.classic.clone();
+                }
+            }
+        });
+        let id = egui::Id::unique("classic-name");
+        let mut name: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            let hint = free_name(&all);
+            let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text(&hint).char_limit(40).desired_width(190.0));
+            let known = all.iter().any(|s| s.name == name.trim());
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button(if known { "Replace that one" } else { "Save this look" }).clicked() || enter {
+                replace = Some(if name.trim().is_empty() { hint } else { name.trim().to_string() });
+                name.clear();
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, name));
+        if let Some(n) = &replace {
+            save_as(&mut self.settings.classic_saved, n, c);
+            self.toast(format!("Saved as “{n}”."));
+        }
+        if let Some(i) = delete {
+            self.settings.classic_saved.remove(i);
+        }
+        if replace.is_some() || delete.is_some() {
+            self.settings.save();
+        }
+    }
+
     /// All there is to change about Classic.
     pub(super) fn classic_controls(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -215,12 +304,14 @@ impl HearthApp {
             ui.label(RichText::new(format!("⚠ Hard to read: {f}")).color(c_live()));
         }
         ui.add_space(8.0);
-        let look = c.look.clone();
-        self.look_controls(ui, &mut c.look, Target::AppBackground);
-        if (look.base, look.accent, &look.gradient, &look.effect) != (c.look.base, c.look.accent, &c.look.gradient, &c.look.effect) && theme::PRESETS.iter().any(|p| theme::preset(p) == c.look) {
-            // A ready-made look is meant as a whole.
+        if looks::ready_made(ui, &mut c.look) {
+            // It's meant as a whole.
             c.colors.clear();
         }
+        ui.add_space(12.0);
+        self.saved_looks(ui, &mut c);
+        ui.add_space(12.0);
+        self.look_details(ui, &mut c.look, Target::AppBackground);
         if c.look.has_background() || effects::known(&c.look.effect) {
             ui.horizontal(|ui| {
                 ui.label("Solid panels");
@@ -381,6 +472,22 @@ mod tests {
             assert!(theme::contrast(t.text, on) > 4.5);
         }
         HEARTH.set_skin();
+    }
+
+    #[test]
+    fn looks_are_kept_by_name() {
+        let mut all = vec![];
+        let (a, b) = (Classic::default(), Classic { round: 0, ..Default::default() });
+        assert_eq!(free_name(&all), "My look 1");
+        save_as(&mut all, "My look 1", &a);
+        save_as(&mut all, "Cosy", &a);
+        assert_eq!(free_name(&all), "My look 2");
+        save_as(&mut all, "Cosy", &b);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].classic, b);
+        let s = Settings { classic_saved: all.clone(), ..Default::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.classic_saved, all);
     }
 
     #[test]

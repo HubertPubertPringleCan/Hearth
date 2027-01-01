@@ -109,7 +109,7 @@ impl HearthApp {
 
     /// Ask for the cameras of the others in the call while they're on screen.
     pub(super) fn others_cameras(&mut self, ctx: &egui::Context, client: &Client, members: &std::collections::BTreeMap<u32, Member>, me: u32) {
-        let shown = !self.in_away && self.page.is_none() && self.my_call.is_some_and(|c| self.view == MainView::Call(c));
+        let shown = self.bar_shows_cameras() || (!self.in_away && self.page.is_none() && self.my_call.is_some_and(|c| self.view == MainView::Call(c)));
         let wanted: Vec<(u32, &StreamInfo)> = members
             .values()
             .filter(|m| shown && m.id != me && m.call == self.my_call)

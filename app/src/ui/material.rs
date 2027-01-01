@@ -21,11 +21,12 @@ pub enum Style {
     Chrome = 3,
     Retro = 4,
     Lava = 5,
+    Koi = 6,
 }
 
 impl Style {
     #[cfg(test)]
-    pub const ALL: [Style; 5] = [Style::Aero, Style::Liquid, Style::Chrome, Style::Retro, Style::Lava];
+    pub const ALL: [Style; 6] = [Style::Aero, Style::Liquid, Style::Chrome, Style::Retro, Style::Lava, Style::Koi];
 
     fn scene(self) -> &'static str {
         match self {
@@ -34,6 +35,7 @@ impl Style {
             Style::Chrome => scenes::CHROME,
             Style::Retro => scenes::RETRO,
             Style::Lava => scenes::LAVA,
+            Style::Koi => scenes::KOI,
         }
     }
 }
@@ -387,7 +389,7 @@ impl Material {
                                 (hover, press) = (to(h, on, 0.35), to(p, on && down, 0.09));
                                 if hover > 0.0 || press > 0.0 {
                                     // Some keep moving for as long as the pointer stays.
-                                    busy |= (hover > 0.0 && hover < 1.0) || (press > 0.0 && press < 1.0) || (moving && matches!(s, Style::Chrome | Style::Retro | Style::Lava));
+                                    busy |= (hover > 0.0 && hover < 1.0) || (press > 0.0 && press < 1.0) || (moving && matches!(s, Style::Chrome | Style::Retro | Style::Lava | Style::Koi));
                                     lively.insert(key, (hover, press));
                                 }
                             } else if kind == Kind::Field && r.stroke.color == t.accent {
@@ -402,7 +404,7 @@ impl Material {
         self.lively = lively;
         self.solid = solid;
         if moving && self.toys.over {
-            ctx.set_cursor_icon(if self.toys.holding() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+            ctx.set_cursor_icon(if s == Style::Koi { egui::CursorIcon::PointingHand } else if self.toys.holding() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
         }
         if busy {
             ctx.request_repaint();

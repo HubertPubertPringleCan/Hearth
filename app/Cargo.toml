@@ -1,6 +1,6 @@
 [package]
 name = "hearth"
-version = "1.0.13"
+version = "1.0.14"
 edition = "2021"
 description = "Hearth: a lightweight self-hosted chat, voice and screen-sharing app"
 
@@ -32,6 +32,10 @@ tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "ti
 # Drag and drop on Wayland (already used by the clipboard; loads libwayland at run time).
 wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
 wayland-client = "0.31"
+# The game bar on KDE: over games, and placed where you want it (see `overlay`).
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+# Hearing from KWin which window is in front (the version the tray icon uses).
+zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }
 # Reading more than text from the clipboard on Wayland (what egui's clipboard already uses).
 wl-clipboard-rs = "0.9"
 

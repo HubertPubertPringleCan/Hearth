@@ -1,4 +1,4 @@
-//! What floats about in a style's scene and can be played with: soap bubbles, flying mail, wax.
+//! What floats about in a style's scene and can be played with: soap bubbles, flying mail, wax, koi.
 //! They move here; `scenes` has how they look. Places are in heights of the window, from the top
 //! left: y runs from 0 to 1, x from 0 to the window's width over its height.
 
@@ -24,7 +24,7 @@ pub struct Toy {
     /// 0..1: how far a bubble has popped, or a mail has opened.
     pub act: f32,
     acting: bool,
-    /// Wax: how hot. Hot wax rises.
+    /// Wax: how hot. Hot wax rises. Koi: how far along the swing of the tail is.
     heat: f32,
     /// Blown by hand: no other comes in its place.
     extra: bool,
@@ -83,6 +83,7 @@ impl Toys {
             Style::Aero => 13,
             Style::Retro => 6,
             Style::Lava => 11,
+            Style::Koi => 9,
             _ => 0,
         }
     }
@@ -106,6 +107,13 @@ impl Toys {
                     // Spread over the height too, in another order.
                     let y = 0.08 + 0.84 * ((i * 5 % n) as f32 + 0.5) / n as f32;
                     self.add(vec2(x, y), Vec2::ZERO, MAIL.y / ROWS);
+                }
+                Style::Koi => {
+                    let (r, turn) = (0.046 + 0.022 * b, a * 6.283);
+                    let y = 0.3 + 0.65 * ((i * 4 % n) as f32 + 0.5) / n as f32;
+                    self.add(vec2(x, y), vec2(turn.cos(), turn.sin()) * 0.04, r);
+                    // Every coat is there.
+                    self.all.last_mut().unwrap().seed = ((i % 5) as f32 + 0.1 + 0.8 * b) / 5.0;
                 }
                 _ => {
                     let r = 0.05 + 0.075 * b;
@@ -153,6 +161,10 @@ impl Toys {
         }
         let dt = dt.clamp(0.0, 0.05);
         let p = hand.at;
+        if s == Style::Koi {
+            self.swim(wide, dt, hand);
+            return None;
+        }
         // The one on top is the last.
         let target = p.filter(|_| hand.free).and_then(|p| self.all.iter().rfind(|t| (!t.acting || s == Style::Retro) && Self::on(s, t, p)).map(|t| t.id));
         self.over = target.is_some() || self.held.is_some();
@@ -273,6 +285,77 @@ impl Toys {
         opened
     }
 
+    /// Koi: a click on the water drops food, and whoever is near comes for it.
+    fn swim(&mut self, wide: f32, dt: f32, hand: Hand) {
+        let water = hand.at.filter(|p| hand.free && !on_land(*p, wide));
+        self.over = water.is_some();
+        if let (true, Some(p)) = (hand.pressed, water) {
+            for _ in 0..4 {
+                if self.all.len() < MOST {
+                    let (a, d, r) = (self.roll() * 6.283, self.roll(), self.roll());
+                    let dir = vec2(a.cos(), a.sin());
+                    self.add(p + dir * (0.006 + 0.022 * d), dir * 0.05 * d, 0.0055 + 0.002 * r);
+                }
+            }
+        }
+        let food: Vec<(u32, Vec2)> = self.all.iter().filter(|t| t.is_food()).map(|t| (t.id, t.at)).collect();
+        let fish: Vec<(u32, Vec2, f32)> = self.all.iter().filter(|t| !t.is_food()).map(|t| (t.id, t.at, t.r)).collect();
+        let mut eaten = vec![];
+        self.wait += dt;
+        for t in &mut self.all {
+            if t.is_food() {
+                // It drifts, and is gone after a while.
+                t.vel *= 1.0 - (1.2 * dt).min(1.0);
+                t.at += t.vel * dt;
+                t.act += dt / 25.0;
+                continue;
+            }
+            t.act = (t.act - dt / 0.7).max(0.0);
+            let now = if t.vel.length() > 1e-4 { t.vel.normalized() } else { vec2(1.0, 0.0) };
+            let mouth = t.at + now * t.r;
+            // Wandering: a slow turn now to one side, now to the other.
+            let side = vec2(-now.y, now.x);
+            let mut wish = now + side * 0.55 * (self.wait * (0.35 + 0.2 * t.seed) + t.seed * 40.0).sin();
+            let mut speed = 0.035 + 0.02 * t.seed;
+            let near = food.iter().map(|f| (f.0, f.1 - mouth)).min_by(|a, b| a.1.length().total_cmp(&b.1.length()));
+            if let Some((id, to)) = near.filter(|n| n.1.length() < 0.9) {
+                if to.length() < 0.016 && !eaten.contains(&id) {
+                    eaten.push(id);
+                    t.act = 1.0;
+                }
+                // (From its middle: the mouth alone would have it circle what's beside it.)
+                wish = (to + mouth - t.at).normalized() * 2.5;
+                speed = (0.07 + to.length() * 0.45).min(0.22);
+            }
+            for (id, at, r) in &fish {
+                let d = t.at - *at;
+                let room = (t.r + r) * 0.8;
+                if *id != t.id && d.length() < room {
+                    wish += d.normalized() * 1.6 * (1.0 - d.length() / room);
+                }
+            }
+            // Not out of the pond, and not up the waterfall.
+            let m = 0.10;
+            wish.x += ((m - t.at.x).max(0.0) - (t.at.x - wide + m).max(0.0)) * 14.0;
+            wish.y += ((m - t.at.y).max(0.0) - (t.at.y - 1.0 + m).max(0.0)) * 14.0;
+            let rocks = t.at - vec2(0.2, 0.08);
+            if rocks.length() < 0.27 {
+                wish += rocks.normalized() * (0.27 - rocks.length()) * 20.0;
+            }
+            // A fish turns, it doesn't slide: a little at a time, faster when it's in a hurry.
+            let want = wish.y.atan2(wish.x) - now.y.atan2(now.x);
+            let want = (want + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            let most = (1.0 + 22.0 * t.vel.length()) * dt;
+            let (sin, cos) = (want * (3.0 * dt).min(1.0)).clamp(-most, most).sin_cos();
+            let go = t.vel.length() + (speed * (1.0 - 0.55 * (want.abs() / 3.2)) - t.vel.length()) * (2.2 * dt).min(1.0);
+            t.vel = vec2(now.x * cos - now.y * sin, now.x * sin + now.y * cos) * go.max(0.012);
+            t.at += t.vel * dt;
+            t.at = vec2(t.at.x.clamp(-0.05, wide + 0.05), t.at.y.clamp(-0.05, 1.05));
+            t.heat = (t.heat + dt * (2.2 + t.vel.length() * 75.0)) % std::f32::consts::TAU;
+        }
+        self.all.retain(|t| !t.is_food() || (t.act < 1.0 && !eaten.contains(&t.id)));
+    }
+
     /// One lump of wax becomes three smaller ones, with as much wax in all.
     fn split(&mut self, id: u32, p: Vec2) {
         let Some(i) = self.all.iter().position(|t| t.id == id) else { return };
@@ -330,10 +413,27 @@ impl Toys {
     /// For the shaders: place, size and hover; then speed, seed and act.
     pub fn packed(&self) -> Packed {
         Packed {
-            a: self.all.iter().take(MOST).flat_map(|t| [t.at.x, t.at.y, t.r, t.hover]).collect(),
+            // (A koi has the swing of its tail in place of the hover.)
+            a: self.all.iter().take(MOST).flat_map(|t| [t.at.x, t.at.y, t.r, if self.style == Some(Style::Koi) { t.heat } else { t.hover }]).collect(),
             b: self.all.iter().take(MOST).flat_map(|t| [t.vel.x, t.vel.y, t.seed, t.act]).collect(),
         }
     }
+}
+
+impl Toy {
+    fn is_food(&self) -> bool {
+        self.r < 0.01
+    }
+}
+
+/// The koi pond's walkway and rocks: food that lands there would be out of reach.
+fn on_land(p: Vec2, wide: f32) -> bool {
+    (p.x - walkway(p.y, wide)).abs() < 0.07 || (p.x < 0.40 && p.y < 0.18)
+}
+
+/// Where the middle of the walkway is (the shader has the same).
+fn walkway(y: f32, wide: f32) -> f32 {
+    wide * (0.80 + 0.125 * y)
 }
 
 #[derive(Clone, Default)]
@@ -352,6 +452,16 @@ pub fn sample(s: Style, wide: f32, time: f32) -> Packed {
         match s {
             Style::Aero => t.at.y = 1.1 - (time * (0.03 + 0.02 * t.seed) + t.at.y).rem_euclid(1.2),
             Style::Retro => t.at.x = (t.at.x + time * (0.03 + 0.025 * t.seed)).rem_euclid(wide + 0.3) - 0.15,
+            Style::Koi => {
+                // Round and round, each on its own circle.
+                let a = time * (0.12 + 0.1 * t.seed) + t.seed * 40.0;
+                let r = 0.08 + 0.12 * t.seed;
+                t.at += vec2(a.cos(), a.sin()) * r;
+                t.vel = vec2(-a.sin(), a.cos()) * 0.05;
+                t.heat = (time * 5.0 + t.seed * 30.0) % std::f32::consts::TAU;
+                // Larger, to be seen at all.
+                t.r *= 1.5;
+            }
             _ => t.at.y = 0.5 + 0.55 * (time * (0.1 + 0.1 * t.seed) + t.seed * 20.0).sin(),
         }
     }
@@ -438,6 +548,30 @@ mod tests {
         run(&mut t, s, 3.0, Hand::default());
         let m = t.all.iter().find(|m| m.id == id).unwrap();
         assert!(m.act == 0.0 && m.vel.x > 0.02);
+    }
+
+    #[test]
+    fn koi_come_for_food_and_eat_all_of_it() {
+        let (s, mut t) = (Style::Koi, Toys::default());
+        t.step(s, W, 0.0, Hand::default());
+        let n = t.all.len();
+        // On the walkway, on the rocks, or under a card: nothing is dropped.
+        for (at, free) in [(vec2(walkway(0.5, W), 0.5), true), (vec2(0.2, 0.1), true), (vec2(0.7, 0.6), false)] {
+            t.step(s, W, 0.016, Hand { at: Some(at), free, pressed: true, down: true });
+            assert_eq!(t.all.len(), n);
+        }
+        for spot in [vec2(0.15, 0.6), vec2(W - 0.05, 0.5), vec2(0.8, 0.95), vec2(0.7, 0.05)] {
+            t.step(s, W, 0.016, Hand { at: Some(spot), free: true, pressed: true, down: true });
+            assert_eq!(t.all.len(), n + 4, "{spot:?}");
+            run(&mut t, s, 14.0, Hand::default());
+            assert_eq!(t.all.len(), n, "{spot:?}");
+        }
+        // They never jump or turn on the spot.
+        for _ in 0..3000 {
+            let before: Vec<Vec2> = t.all.iter().map(|f| f.vel.normalized()).collect();
+            t.step(s, W, 1.0 / 60.0, Hand::default());
+            assert!(t.all.iter().zip(before).all(|(f, b)| f.vel.normalized().dot(b) > 0.98 && f.vel.length() < 0.3));
+        }
     }
 
     #[test]

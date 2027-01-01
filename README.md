@@ -42,9 +42,21 @@ The 🎨 button at the bottom left changes how the whole app looks and moves:
 - **Y2K Chrome:** liquid metal, gel buttons and sparkles.
 - **Retro 95:** chunky grey windows over a pixel sky with flying mail. Drag and throw the letters, or click one to read it.
 - **Lava Lamp:** warm wax that you can drag, throw and split with a click. Small lumps melt together again.
-- **Classic:** plain and dark, or anything you like: every colour, the background, corners, outlines, font and sizes can be changed in Settings → Appearance.
+- **Koi Pond:** a pond in a hotel lobby, with a small waterfall and a walkway over the water. Click the water to drop food, and the koi come for it.
+- **Classic:** plain and dark, or anything you like: every colour, the background, corners, outlines, font and sizes can be changed in Settings → Appearance. Save your looks there under a name to switch between them.
 
 Settings → Appearance shows them all moving, and has an accent colour for each. Only you see your choice. Servers and profiles with a look of their own keep it, unless you turn that off there. Everything rests while you're in another window or watching a stream; "Moving backgrounds and effects" stops it altogether.
+
+## Game mode
+
+While you play, Hearth shrinks to a small bar over the game: the people in your call, their screens, and the buttons you want. It does that by itself when a game comes to the front while you're in a call, and turns back when you close the game. 🎮 at the bottom left, or the tray icon, does it by hand.
+
+- Drag the bar anywhere, and pull its corner to make it any size or shape; everything in it fits itself to that. Each game remembers its own.
+- Click someone to mute them for yourself, or scroll over them to change how loud they are. Click a shared screen to watch it right there.
+- Double-click the bar to get all of Hearth back, or right-click it to arrange it.
+- **Settings → Game mode** has the rest: put buttons in and take them out (also your soundboard sounds, music, ping, a clock), place every piece by hand, show names or only who is talking, make the background see-through, lock the bar, or let clicks go through to the game. If Hearth misses a game, tick its window there.
+
+On KDE the bar stays above games that fill the screen and never takes the keyboard from them. Other desktops decide that themselves: there, run the game in a borderless window. Hearth knows games from Steam, Lutris and Heroic, and Windows games that fill the screen.
 
 ## Watching streams
 

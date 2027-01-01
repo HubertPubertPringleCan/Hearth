@@ -27,31 +27,44 @@ fn color_row(ui: &mut Ui, label: &str, value: &mut Option<[u8; 3]>, usual: Color
     });
 }
 
+/// The ready-made looks. Returns whether one was picked.
+pub(super) fn ready_made(ui: &mut Ui, look: &mut Look) -> bool {
+    let mut picked = false;
+    section_label(ui, "READY-MADE");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for p in theme::PRESETS {
+            let l = theme::preset(p);
+            let t = theme::Theme::from_look(&l);
+            let (rect, resp) = ui.allocate_exact_size(vec2(86.0, 52.0), Sense::click());
+            let [a, b] = l.gradient.map_or([t.main, t.side], |g| g.map(theme::from_rgb));
+            ui.painter().add(pics::rounded(rect, 8.0, None, |q| (pos2(0.0, 0.0), theme::mix(a, b, (q.y - rect.top()) / rect.height()))));
+            ui.painter().circle_filled(rect.left_top() + vec2(16.0, 17.0), 6.0, t.accent);
+            ui.painter().text(rect.left_bottom() + vec2(10.0, -13.0), Align2::LEFT_CENTER, p.0, FontId::proportional(12.0), t.text);
+            let on = look.base == l.base && look.accent == l.accent && look.gradient == l.gradient && look.effect == l.effect && look.picture.is_none();
+            if on || resp.hovered() {
+                ui.painter().rect_stroke(rect, corner(8), Stroke::new(2.0, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
+            }
+            if resp.clicked() {
+                *look = l;
+                picked = true;
+            }
+        }
+    });
+    picked
+}
+
 impl HearthApp {
     /// All the controls of a look.
     pub(super) fn look_controls(&mut self, ui: &mut Ui, look: &mut Look, target: Target) {
-        let ctx = ui.ctx().clone();
-        section_label(ui, "READY-MADE");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            for p in theme::PRESETS {
-                let l = theme::preset(p);
-                let t = theme::Theme::from_look(&l);
-                let (rect, resp) = ui.allocate_exact_size(vec2(86.0, 52.0), Sense::click());
-                let [a, b] = l.gradient.map_or([t.main, t.side], |g| g.map(theme::from_rgb));
-                ui.painter().add(pics::rounded(rect, 8.0, None, |q| (pos2(0.0, 0.0), theme::mix(a, b, (q.y - rect.top()) / rect.height()))));
-                ui.painter().circle_filled(rect.left_top() + vec2(16.0, 17.0), 6.0, t.accent);
-                ui.painter().text(rect.left_bottom() + vec2(10.0, -13.0), Align2::LEFT_CENTER, p.0, FontId::proportional(12.0), t.text);
-                let on = look.base == l.base && look.accent == l.accent && look.gradient == l.gradient && look.effect == l.effect && look.picture.is_none();
-                if on || resp.hovered() {
-                    ui.painter().rect_stroke(rect, corner(8), Stroke::new(2.0, if on { c_accent() } else { c_muted() }), egui::StrokeKind::Outside);
-                }
-                if resp.clicked() {
-                    *look = l;
-                }
-            }
-        });
+        ready_made(ui, look);
         ui.add_space(12.0);
+        self.look_details(ui, look, target);
+    }
+
+    /// Colours, background and effect.
+    pub(super) fn look_details(&mut self, ui: &mut Ui, look: &mut Look, target: Target) {
+        let ctx = ui.ctx().clone();
         let now = theme::Theme::from_look(look);
         section_label(ui, "COLOURS");
         color_row(ui, if target == Target::ProfileBackground { "Page" } else { "Theme" }, &mut look.base, now.main);

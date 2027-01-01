@@ -99,6 +99,7 @@ impl HearthApp {
                 }
                 if ui.available_height() > 44.0 {
                     self.skin_button(ui);
+                    self.game_button(ui);
                 }
             });
         }

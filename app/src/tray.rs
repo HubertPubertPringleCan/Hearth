@@ -25,6 +25,13 @@ static CTX: OnceLock<egui::Context> = OnceLock::new();
 /// "Check for updates" was chosen in the tray menu.
 static CHECK_UPDATES: AtomicBool = AtomicBool::new(false);
 
+/// "Game mode on or off" was chosen in the tray menu.
+static GAME_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn take_game_request() -> bool {
+    GAME_MODE.swap(false, Ordering::Relaxed)
+}
+
 pub fn take_update_request() -> bool {
     CHECK_UPDATES.swap(false, Ordering::Relaxed)
 }
@@ -148,7 +155,7 @@ fn listen_for_other_copies() {
 
 // ---------------------------------------------------------------- hiding and showing
 
-fn on_kde() -> bool {
+pub fn on_kde() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").map(|d| d.to_uppercase().contains("KDE")).unwrap_or(false)
 }
 
@@ -167,6 +174,46 @@ fn host_command(program: &str) -> Command {
     }
 }
 
+/// Ask KWin for something over D-Bus.
+fn kwin(args: &[&str]) -> Option<String> {
+    let out = host_command("busctl")
+        .args(["--user", "call", "org.kde.KWin"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub fn unload_from_kwin(name: &str) {
+    let _ = kwin(&["/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", name]);
+}
+
+/// Run a script inside KWin; it stays there if `keep`. Returns false when KWin couldn't be asked.
+pub fn run_in_kwin(file: &str, name: &str, script: &str, keep: bool) -> bool {
+    let path = crate::settings::config_dir().join(file);
+    let _ = std::fs::create_dir_all(crate::settings::config_dir());
+    if std::fs::write(&path, script).is_err() {
+        return false;
+    }
+    unload_from_kwin(name);
+    let path_s = path.to_string_lossy().to_string();
+    // Answer looks like "i 7".
+    let Some(id) = kwin(&["/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", &path_s, name])
+        .and_then(|o| o.split_whitespace().nth(1).and_then(|n| n.parse::<i32>().ok()))
+        .filter(|id| *id >= 0)
+    else {
+        return false;
+    };
+    let ran = kwin(&[&format!("/Scripting/Script{id}"), "org.kde.kwin.Script", "run"]).is_some();
+    if !keep {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        unload_from_kwin(name);
+    }
+    ran
+}
+
 /// Ask KWin to hide (minimize and take off the taskbar) or show (restore and focus) this
 /// process's window. Returns false when KWin couldn't be asked.
 fn kwin_set_hidden(hide: bool) -> bool {
@@ -178,7 +225,7 @@ fn kwin_set_hidden(hide: bool) -> bool {
         r#"
 const list = workspace.windowList ? workspace.windowList() : workspace.clientList();
 for (const w of list) {{
-    if (w.pid !== {pid} || !w.normalWindow) continue;
+    if (w.pid !== {pid} || !(w.normalWindow || w.criticalNotification)) continue;
     if ({hide}) {{
         w.skipTaskbar = true; w.skipSwitcher = true; w.skipPager = true; w.minimized = true;
     }} else {{
@@ -188,35 +235,12 @@ for (const w of list) {{
 }}
 "#
     );
-    let path = crate::settings::config_dir().join("kwin-tray.js");
-    let _ = std::fs::create_dir_all(crate::settings::config_dir());
-    if std::fs::write(&path, script).is_err() {
-        return false;
-    }
-    let busctl = |args: &[&str]| -> Option<String> {
-        let out = host_command("busctl")
-            .args(["--user", "call", "org.kde.KWin"])
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    const NAME: &str = "hearth-tray";
-    let _ = busctl(&["/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", NAME]);
-    let path_s = path.to_string_lossy().to_string();
-    // Answer looks like "i 7".
-    let Some(id) = busctl(&["/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", &path_s, NAME])
-        .and_then(|o| o.split_whitespace().nth(1).and_then(|n| n.parse::<i32>().ok()))
-        .filter(|id| *id >= 0)
-    else {
-        return false;
-    };
-    let ran = busctl(&[&format!("/Scripting/Script{id}"), "org.kde.kwin.Script", "run"]).is_some();
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    let _ = busctl(&["/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", NAME]);
-    ran
+    run_in_kwin("kwin-tray.js", "hearth-tray", &script, false)
+}
+
+/// The window is coming back as the game bar: no longer in the tray. Says whether it was.
+pub fn unhide() -> bool {
+    HIDDEN.swap(false, Ordering::Relaxed)
 }
 
 /// Hide the window to the tray. Safe to call from any thread.
@@ -235,9 +259,8 @@ pub fn hide_window() {
     ctx.request_repaint();
 }
 
-/// Bring the window back from the tray and focus it. Safe to call from any thread.
-pub fn show_window() {
-    let Some(ctx) = CTX.get() else { return };
+/// Bring the window to the front, over whatever is there.
+pub fn come_forward(ctx: &egui::Context) {
     HIDDEN.store(false, Ordering::Relaxed);
     if !kwin_set_hidden(false) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -245,6 +268,13 @@ pub fn show_window() {
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
     ctx.request_repaint();
+}
+
+/// Bring the window back from the tray and focus it. Safe to call from any thread.
+pub fn show_window() {
+    if let Some(ctx) = CTX.get() {
+        come_forward(ctx);
+    }
 }
 
 /// Really quit (from the tray menu): show the window so it can process the close, then close.
@@ -335,6 +365,19 @@ impl ksni::Tray for HearthTray {
                 label: "Hide to tray".into(),
                 activate: Box::new(|_| {
                     std::thread::spawn(hide_window);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Game mode on or off".into(),
+                icon_name: "input-gaming".into(),
+                activate: Box::new(|_| {
+                    GAME_MODE.store(true, Ordering::Relaxed);
+                    std::thread::spawn(|| if hidden() { show_window() });
+                    if let Some(ctx) = CTX.get() {
+                        ctx.request_repaint();
+                    }
                 }),
                 ..Default::default()
             }

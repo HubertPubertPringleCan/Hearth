@@ -245,6 +245,7 @@ impl HearthApp {
                             (SettingsTab::Soundboard, "🎵 Soundboard"),
                             (SettingsTab::Notifications, "🔔 Notifications"),
                             (SettingsTab::Streaming, "🖥 Streaming"),
+                            (SettingsTab::Game, "🎮 Game mode"),
                             (SettingsTab::Updates, "⬆ Updates"),
                         ] {
                             if ui.add_sized([130.0, 28.0], egui::Button::new(label).selected(self.settings_tab == tab)).clicked() {
@@ -272,6 +273,7 @@ impl HearthApp {
                                 SettingsTab::Soundboard => self.tab_soundboard(ui, ctx),
                                 SettingsTab::Notifications => self.tab_notifications(ui),
                                 SettingsTab::Streaming => self.tab_streaming(ui),
+                                SettingsTab::Game => self.tab_game(ui),
                                 SettingsTab::Updates => self.tab_updates(ui, ctx),
                             }
                         });

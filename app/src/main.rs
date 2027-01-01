@@ -25,6 +25,7 @@ mod music;
 mod natpmp;
 mod netcheck;
 mod opus;
+mod overlay;
 mod pictures;
 mod proto;
 mod server;
@@ -380,7 +381,9 @@ fn main() {
                 .filter(|_| screenshot.is_some())
                 .unwrap_or([1280.0, 800.0]),
         )
-        .with_min_inner_size([640.0, 480.0]);
+        .with_min_inner_size(ui::SMALLEST)
+        // The game bar can be seen through (the rest of the time the window says it can't).
+        .with_transparent(true);
     if screenshot.is_some() {
         // Don't steal focus from whatever the person is doing.
         viewport = viewport.with_active(false);

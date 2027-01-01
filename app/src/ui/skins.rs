@@ -75,6 +75,16 @@ pub const SKINS: &[Skin] = &[
         round: 2.0,
         style: Some(Style::Lava),
     },
+    Skin {
+        id: "koi",
+        name: "Koi Pond",
+        about: "A pond in a hotel lobby: click the water to feed the koi",
+        base: Some([0x12, 0x24, 0x26]),
+        accent: Some([0xe2, 0xab, 0x52]),
+        gradient: Some([[0x12, 0x4a, 0x4c], [0x0c, 0x2a, 0x30]]),
+        round: 1.1,
+        style: Some(Style::Koi),
+    },
     Skin { id: "classic", name: "Classic", about: "Plain and dark, or whatever you make of it", base: None, accent: None, gradient: None, round: 1.0, style: None },
 ];
 

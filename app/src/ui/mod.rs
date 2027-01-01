@@ -8,6 +8,7 @@ mod cueset;
 mod drafts;
 mod effects;
 pub mod emoji;
+pub mod game;
 mod guests;
 mod home;
 mod looks;
@@ -250,6 +251,7 @@ pub enum SettingsTab {
     Soundboard,
     Notifications,
     Streaming,
+    Game,
     Updates,
 }
 
@@ -269,6 +271,9 @@ struct ServerDraft {
     new_voice: bool,
     renames: HashMap<u32, String>,
 }
+
+/// The window never gets smaller than this, except as the game bar.
+pub const SMALLEST: [f32; 2] = [640.0, 480.0];
 
 pub struct HearthApp {
     settings: Settings,
@@ -380,6 +385,8 @@ pub struct HearthApp {
     pending_sound: Option<crate::settings::SoundClip>,
     /// Which soundboard menu is open (true: the call screen's labelled button).
     board_open: Option<bool>,
+    /// Game mode: the window is a small bar over a game.
+    playing: game::Playing,
     update: Arc<std::sync::Mutex<updates::UpdateState>>,
     update_checked: Option<Instant>,
     started: Instant,
@@ -647,6 +654,7 @@ impl HearthApp {
             cue_waiting: None,
             picking_cue: None,
             unsaved: None,
+            playing: Default::default(),
             music: None,
             music_win: Default::default(),
             in_my_call: None,
@@ -711,6 +719,8 @@ impl HearthApp {
                 app.show_settings = true;
                 app.settings_tab = SettingsTab::Audio;
             }
+            Ok("game") => app.pending_join_call = std::env::var_os("HEARTH_TEST_ALONE").is_none(),
+            Ok("game-settings") => app.open_settings(SettingsTab::Game),
             Ok("call") => {
                 app.pending_join_call = true;
                 app.muted = std::env::var_os("HEARTH_TEST_MUTE").is_some();
@@ -1608,8 +1618,8 @@ impl eframe::App for HearthApp {
         self.music_upkeep();
         self.cue_upkeep(&ctx);
         self.camera_upkeep(&ctx);
-        self.camera_window(&ctx);
         self.update_upkeep(&ctx);
+        self.game_upkeep(&ctx);
         self.test_talk();
         if let Some((f, i)) = self.test_play {
             if self.frames >= f {
@@ -1622,6 +1632,11 @@ impl eframe::App for HearthApp {
 
         let look = self.server_look();
         Theme::from_look(&look).apply(&ctx);
+        if self.playing.on {
+            self.game_bar(ui);
+            return;
+        }
+        self.camera_window(&ctx);
         let status = self.client.as_ref().map(|c| c.status());
         let full = self.theater && self.view == MainView::Stage && self.page.is_none();
         let setting_up = status.is_none() && (self.setup_is_page() || self.setup_undecided);
@@ -1705,6 +1720,10 @@ impl eframe::App for HearthApp {
         }
     }
 
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        if self.playing.on { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] }
+    }
+
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Test hook: drag from x=A to x=B (HEARTH_TEST_DRAG=A:B[:Y[:F]], at height Y from frame F on;
         // without them, the channel list's edge).
@@ -1765,6 +1784,7 @@ impl eframe::App for HearthApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         crate::dnd::stop();
+        crate::overlay::stop();
         self.end_check();
         self.settings.save();
         self.quiet_leave = true;

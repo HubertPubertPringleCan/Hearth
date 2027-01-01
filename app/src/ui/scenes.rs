@@ -250,6 +250,182 @@ vec3 scene(vec2 p) {
 }
 "#;
 
+/// Koi pond: a pool in the lobby of a hotel, seen from above, with a small waterfall at the top left
+/// and a wooden walkway over the water on the right.
+pub const KOI: &str = r#"
+// The way the walkway goes (`toys::walkway` has the same).
+float walkway(vec2 q) { return q.x - u_aspect * (0.80 + 0.125 * q.y); }
+float caustic(vec2 p, float t) {
+    float c = 0.0;
+    for (int i = 0; i < 3; i++) {
+        p += vec2(sin(p.y * 1.7 + t), cos(p.x * 1.5 - t * 0.8)) * 0.55 + 1.3;
+        c += abs(sin(p.x + sin(p.y * 1.3 + t * 0.6)));
+    }
+    return pow(1.0 - c / 3.0, 3.0);
+}
+// Stones of all sizes: how near the edge of one (x), and which it is (y).
+vec2 stones(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    float a = 9.0, b = 9.0, id = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        vec2 g = vec2(x, y), o = vec2(hash(i + g), hash(i + g + 31.7)) * 0.8 + 0.1;
+        float d = length(g + o - f);
+        if (d < a) { b = a; a = d; id = hash(i + g + 7.3); } else if (d < b) b = d;
+    }
+    return vec2(b - a, id);
+}
+vec3 scene(vec2 p) {
+    vec2 q = wide(p), at = q;
+    float t = u_time;
+    // Where the water falls in, and how it stirs the pond.
+    vec2 foot = vec2(0.235, 0.215);
+    vec2 away = q - foot;
+    float far = length(away * vec2(0.75, 1.0));
+    float stir = sin(far * 85.0 - t * 6.0) * exp(-far * 7.5);
+    vec2 cq = wide(u_click.xy), out_ = q - cq;
+    float cd = length(out_), front = u_click.z * 0.22;
+    float drop = sin((cd - front) * 110.0) * exp(-(cd - front) * (cd - front) * 420.0) * exp(-u_click.z * 1.5);
+    q += normalize(away + 1e-4) * stir * 0.0035 + normalize(out_ + 1e-4) * drop * 0.007;
+    q += 0.0022 * vec2(sin(q.y * 31.0 + t * 1.3), cos(q.x * 27.0 - t * 1.1));
+    // The bottom: pebbles, deeper towards the middle.
+    vec2 st = stones(q * 21.0);
+    vec3 c = mix(vec3(0.20, 0.27, 0.24), vec3(0.44, 0.45, 0.36), st.y) * (0.55 + 0.45 * smoothstep(0.0, 0.25, st.x));
+    float deep = smoothstep(0.05, 0.75, noise(q * 1.6 + 4.0) * 0.5 + 0.35);
+    c = mix(c, vec3(0.03, 0.24, 0.25), 0.50 + 0.28 * deep);
+    float light = caustic(q * 11.0, t * 0.7);
+    c += vec3(0.55, 0.80, 0.62) * light * 0.34;
+    // Food is a pellet, everything else a koi.
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < 24; i++) {
+        if (float(i) >= u_count) break;
+        vec4 b = u_toy[i], m = u_toy2[i];
+        vec2 o = q - b.xy;
+        if (length(o) > b.z * 1.6 + 0.02) continue;
+        if (b.z < 0.011) {
+            if (pass == 0) { c *= 1.0 - 0.35 * smoothstep(b.z * 1.5, 0.0, length(o - vec2(0.004, 0.012))); continue; }
+            float d = length(o) / b.z;
+            c = mix(c, vec3(0.70, 0.43, 0.18) * (1.15 - 0.5 * (o.y / b.z * 0.5 + 0.5)), smoothstep(1.0, 0.7, d));
+            c += 0.20 * exp(-pow((d - 1.7 - 0.5 * sin(t * 3.0 + m.z * 20.0)) * 4.0, 2.0));
+            continue;
+        }
+        if (pass == 0) o -= vec2(0.010, 0.026);
+        float fast = length(m.xy);
+        vec2 dir = fast > 1e-4 ? m.xy / fast : vec2(1.0, 0.0);
+        // x from the tail (-1.3) to the nose (1), y across; the back half swings.
+        vec2 f = vec2(dot(o, dir), dot(o, vec2(-dir.y, dir.x))) / b.z;
+        float swing = 0.5 - 0.5 * clamp(f.x, -1.4, 1.0);
+        f.y -= 0.17 * swing * swing * sin(b.w + f.x * 2.4);
+        float k = clamp((f.x + 0.75) / 1.75, 0.0, 1.0);
+        float body = 0.50 * pow(k, 0.62) * pow(1.0 - k, 0.42);
+        float in_body = f.x > -0.75 && f.x < 1.0 ? smoothstep(0.03, -0.03, abs(f.y) - body) : 0.0;
+        // The tail is forked, the side fins paddle.
+        float tx = clamp((-0.55 - f.x) / 0.78, 0.0, 1.0);
+        float tail = f.x < -0.55 && f.x > -1.33 ? smoothstep(0.03, -0.03, abs(f.y) - (0.05 + 0.27 * tx)) * step(tx - 0.28, abs(f.y) * 2.6 + 0.38) : 0.0;
+        vec2 fin = vec2(f.x - 0.30, abs(f.y) - 0.30);
+        float ta = 0.9 + 0.25 * sin(b.w * 0.7 + m.z * 5.0);
+        fin = vec2(fin.x * cos(ta) - fin.y * sin(ta), fin.x * sin(ta) + fin.y * cos(ta));
+        float fins = smoothstep(1.1, 0.8, length(fin / vec2(0.09, 0.20)));
+        if (pass == 0) { c *= 1.0 - 0.42 * max(in_body, max(tail, fins) * 0.6); continue; }
+        // Every one has a coat of its own.
+        float kind = floor(m.z * 5.0);
+        float patch_ = noise(vec2(f.x * 2.3 + m.z * 91.0, f.y * 2.2 + m.z * 37.0));
+        float specks = noise(vec2(f.x * 5.0 + m.z * 53.0, f.y * 5.0));
+        vec3 white = vec3(0.98, 0.95, 0.90), red = vec3(0.95, 0.29, 0.09), ink = vec3(0.09, 0.09, 0.12), gold = vec3(1.0, 0.70, 0.18);
+        vec3 coat = mix(white, red, smoothstep(0.46, 0.54, patch_));
+        if (kind == 1.0) coat = mix(gold, vec3(1.0, 0.86, 0.48), smoothstep(0.4, 0.7, patch_));
+        if (kind == 2.0) coat = mix(coat, ink, smoothstep(0.64, 0.70, specks));
+        if (kind == 3.0) coat = mix(red * 1.02, ink, smoothstep(0.54, 0.62, patch_));
+        if (kind == 4.0) coat = mix(white, vec3(1.0, 0.55, 0.16), smoothstep(0.50, 0.70, f.x + patch_ * 0.3));
+        vec3 thin = mix(coat, white, 0.35);
+        c = mix(c, thin * (0.80 + 0.15 * sin(f.y * 60.0 + f.x * 20.0)), max(tail, fins) * 0.62);
+        float round_ = clamp(1.0 - abs(f.y) / max(body, 0.02), 0.0, 1.0);
+        coat *= 0.62 + 0.46 * sqrt(round_);
+        coat += 0.10 * smoothstep(0.06, 0.0, abs(f.y)) * step(-0.5, f.x) * step(f.x, 0.45);
+        coat = mix(coat, ink, smoothstep(0.05, 0.03, length(vec2(f.x - 0.72, abs(f.y) - 0.15))));
+        // (Under water still.)
+        c = mix(c, mix(coat, vec3(0.05, 0.32, 0.32), 0.13) + light * 0.16, in_body);
+        // A ring where it took something.
+        float mouth = length(o - dir * b.z) - (1.0 - m.w) * 0.05;
+        c += 0.55 * m.w * exp(-mouth * mouth * 90000.0);
+    }
+    // The surface: ripples and the lamps of the lobby in it.
+    c += vec3(0.75, 0.92, 0.88) * (max(stir, 0.0) * 0.30 + max(drop, 0.0) * 0.42);
+    for (int i = 0; i < 5; i++) {
+        float k = float(i);
+        vec2 l = q - vec2(u_aspect * (0.06 + 0.22 * k), 0.50 + 0.36 * sin(k * 2.3 + 0.6));
+        l += 0.010 * vec2(sin(l.y * 60.0 + t * 1.6 + k), sin(l.x * 50.0 - t * 1.3));
+        float d = length(l * vec2(1.0, 0.8));
+        c += vec3(1.0, 0.72, 0.38) * (0.16 * exp(-d * 15.0) + 0.16 * smoothstep(0.022, 0.014, d));
+    }
+    // Lily pads, rocking a little.
+    for (int i = 0; i < 9; i++) {
+        float k = float(i) + 1.0;
+        vec2 home = vec2(hash(vec2(k, 11.0)) * u_aspect * 0.72, 0.42 + 0.56 * hash(vec2(k, 23.0)));
+        vec2 l = at - home - 0.005 * vec2(sin(t * 0.5 + k), cos(t * 0.4 + k * 2.0));
+        float r = 0.024 + 0.026 * hash(vec2(k, 5.0)), d = length(l), a = atan(l.y, l.x) + k * 1.9 + 0.06 * sin(t * 0.4 + k);
+        a = mod(a + 3.1416, 6.2832) - 3.1416;
+        c *= 1.0 - 0.35 * smoothstep(r * 1.15, r * 0.7, length(l - vec2(0.006, 0.014)));
+        if (d < r && abs(a) > 0.24) {
+            vec3 g = mix(vec3(0.16, 0.42, 0.18), vec3(0.38, 0.62, 0.26), d / r * 0.6 + 0.4 * hash(vec2(k, 2.0)));
+            g += 0.06 * smoothstep(0.75, 1.0, abs(sin(a * 6.0)));
+            c = mix(c, g, smoothstep(r, r - 0.002, d));
+        }
+        if (i % 3 == 0) {
+            // A flower on it.
+            float pet = 0.55 + 0.45 * abs(cos(a * 4.0));
+            float fl = length(l + vec2(0.006, 0.005)) / (r * 0.48);
+            c = mix(c, mix(vec3(1.0, 0.93, 0.95), vec3(0.98, 0.56, 0.72), clamp(fl, 0.0, 1.0)), smoothstep(pet, pet - 0.15, fl));
+            c = mix(c, vec3(1.0, 0.82, 0.30), smoothstep(0.24, 0.16, fl));
+        }
+    }
+    // Rocks at the top left, with the water coming down between them.
+    vec2 rq = at * vec2(13.0, 15.0);
+    vec2 rk = stones(rq);
+    float shore = at.y + 0.9 * max(at.x - 0.30, 0.0) + 0.55 * max(0.13 - at.x, 0.0) * -1.0 + 0.035 * (noise(at * 24.0) - 0.5);
+    float lip = 0.185;
+    c *= 1.0 - 0.45 * smoothstep(lip + 0.05, lip, shore);
+    vec3 rock = mix(vec3(0.24, 0.23, 0.22), vec3(0.47, 0.43, 0.38), rk.y) * (0.45 + 0.65 * smoothstep(0.0, 0.22, rk.x));
+    rock *= 0.82 + 0.36 * noise(at * 70.0);
+    rock = mix(rock, vec3(0.24, 0.40, 0.16), smoothstep(0.55, 0.75, noise(at * 17.0 + 3.0)) * 0.7);
+    c = mix(c, rock, smoothstep(lip + 0.004, lip - 0.004, shore));
+    float half_ = 0.052 + 0.016 * smoothstep(0.0, 0.2, at.y) + 0.005 * sin(at.y * 40.0 + t * 2.0);
+    float fx = at.x - foot.x;
+    if (abs(fx) < half_ + 0.01 && at.y < foot.y) {
+        // Two steps: it bends over each.
+        float fall = at.y + 0.25 * sin(at.y * 30.0) * 0.1;
+        float strands = noise(vec2(at.x * 130.0, fall * 9.0 - t * 2.6)) * 0.6 + noise(vec2(at.x * 60.0 + 9.0, fall * 16.0 - t * 3.4)) * 0.4;
+        vec3 w = mix(vec3(0.34, 0.66, 0.70), vec3(0.95, 1.0, 1.0), smoothstep(0.30, 0.75, strands));
+        w += 0.25 * exp(-pow((at.y - 0.085) * 70.0, 2.0)) + 0.18 * exp(-pow((at.y - 0.02) * 90.0, 2.0));
+        c = mix(c, w, smoothstep(half_ + 0.004, half_ - 0.006, abs(fx)) * 0.90);
+    }
+    // Foam, and mist over it.
+    vec2 fo = (at - foot) * vec2(0.85, 1.7);
+    float foam = smoothstep(0.085, 0.02, length(fo) + 0.05 * (noise(at * 60.0 + vec2(0.0, -t * 2.2)) - 0.3) + 0.03 * noise(at * 130.0 - t));
+    c = mix(c, vec3(0.94, 1.0, 1.0), foam * 0.85);
+    c += vec3(0.7, 0.85, 0.85) * 0.14 * exp(-length(at - foot) * 13.0) * (0.7 + 0.3 * noise(at * 9.0 + t * 0.6));
+    // The walkway: dark planks between brass rails, lit by small lamps.
+    float wx = walkway(at), w = 0.062;
+    c *= 1.0 - 0.50 * smoothstep(w + 0.045, w - 0.01, abs(wx - 0.018));
+    if (abs(wx) < w) {
+        float n = at.y * 26.0 + wx * 0.8, plank = floor(n), g = fract(n);
+        float grain = noise(vec2(wx * 34.0 + plank * 7.0, at.y * 260.0)) * 0.6 + noise(vec2(wx * 9.0 + plank * 3.0, at.y * 90.0)) * 0.4;
+        vec3 wood = mix(vec3(0.34, 0.19, 0.10), vec3(0.56, 0.35, 0.19), 0.55 * grain + 0.45 * hash(vec2(plank, 3.0)));
+        wood *= 0.55 + 0.45 * smoothstep(0.0, 0.07, min(g, 1.0 - g));
+        // Polished, so the lamps show in it.
+        wood += vec3(1.0, 0.75, 0.42) * 0.10 * exp(-wx * wx * 1400.0);
+        c = wood;
+    }
+    float rail = abs(abs(wx) - w);
+    vec3 brass = mix(vec3(0.52, 0.34, 0.12), vec3(1.0, 0.84, 0.50), smoothstep(0.006, 0.0, abs(abs(wx) - w + 0.0015)));
+    c = mix(c, brass, smoothstep(0.0062, 0.0045, rail));
+    float py = mod(at.y + 0.06, 0.19) - 0.095;
+    float post = length(vec2(rail, py));
+    c += vec3(1.0, 0.70, 0.34) * 0.34 * exp(-post * 26.0) * (0.93 + 0.07 * sin(t * 1.7 + floor((at.y + 0.06) / 0.19)));
+    c = mix(c, vec3(0.36, 0.23, 0.09), smoothstep(0.0125, 0.0105, post));
+    c = mix(c, vec3(1.0, 0.92, 0.70), smoothstep(0.0085, 0.0060, post));
+    return c * (1.0 - 0.16 * dot(p - 0.5, p - 0.5) * 2.0);
+}
+"#;
+
 /// The materials. One box at a time: u_box is its middle and half its size in pixels, u_rad the
 /// roundness of its top and bottom corners. u_kind: see `material::Kind`.
 pub const SURFACE: &str = r#"
@@ -458,6 +634,39 @@ void main() {
     c += vec3(1.0, 0.7, 0.4) * ripple * 0.5;
     if (card) shade = 0.34 * exp(-max(d, 0.0) / (u * 8.0));
     if (button) shade = (0.15 + 0.25 * u_hover) * exp(-max(d, 0.0) / (u * 4.0));
+#elif STYLE == 6
+    vec3 b = behind(px, page ? 4.2 : 3.4);
+    // Rings run out over anything that's touched, like on the pond.
+    float rd = length(px - u_mouse) / u;
+    float rings = u_hover * sin(rd * 0.55 - u_time * 7.0) * exp(-rd * 0.035);
+    if (button) {
+        // Lacquered wood, or brushed brass.
+        float grain = 0.5 + 0.5 * sin(px.y * 1.1 / u + 2.0 * sin(px.x * 0.02 / u) + 1.5 * sin(px.x * 0.071 / u + px.y * 0.3 / u));
+        vec3 wood = mix(vec3(0.27, 0.15, 0.08), vec3(0.37, 0.22, 0.12), grain);
+        vec3 body = vivid ? tint * (0.93 + 0.07 * sin(px.x * 2.3 / u)) : mix(wood, tint, 0.22);
+        c = body * mix(1.16, 0.86, h);
+        c += (vivid ? 0.10 : 0.07) * smoothstep(0.55, 0.0, h);
+        c += vec3(1.0, 0.72, 0.38) * (0.07 * u_hover + 0.09 * max(rings, 0.0)) - 0.10 * u_press;
+    } else if (field) {
+        c = mix(b, tint * 0.72, 0.84) - 0.05 * exp(-top / (u * 3.0));
+    } else if (row) {
+        c = mix(b, tint, 0.55) + vec3(0.10, 0.06, 0.02) * (1.0 - h);
+        a = 0.90;
+    } else {
+        // Dark glass with the pond behind it, and lamplight from above.
+        c = mix(b, tint, is(7.0) ? 0.76 : page ? 0.80 : 0.78);
+        if (!page) c += vec3(1.0, 0.72, 0.40) * 0.09 * exp(-top / (u * 38.0));
+        c += vec3(1.0, 0.75, 0.45) * 0.03 * near;
+    }
+    if (!page) {
+        vec3 brass = mix(vec3(0.45, 0.30, 0.12), vec3(1.0, 0.83, 0.50), 0.5 - 0.5 * dot(n, normalize(vec2(0.5, 1.0))));
+        if (vivid) brass = mix(brass, vec3(1.0, 0.95, 0.80), 0.4);
+        float strong = button ? 0.75 + 0.25 * u_hover : field ? 0.35 + 0.65 * u_hover : row ? 0.45 : 0.80;
+        c = mix(c, brass, strong * smoothstep(u * 1.1, u * 0.2, abs(d + u * 0.8)));
+    }
+    c += vec3(1.0, 0.85, 0.6) * ripple * 0.30;
+    if (card) shade = 0.36 * exp(-max(d, 0.0) / (u * 7.0));
+    if (button) shade = (0.20 + 0.15 * u_hover) * exp(-max(d, 0.0) / (u * 3.5));
 #endif
     c = clamp(c, 0.0, 1.0);
     a *= cover;
@@ -468,6 +677,8 @@ void main() {
     else around = vec3(0.0, 0.16, 0.30);
 #elif STYLE == 5
     if (button) around = vec3(1.0, 0.35, 0.15) * u_hover;
+#elif STYLE == 6
+    if (button) around = vec3(0.85, 0.55, 0.22) * u_hover;
 #endif
     if (page || row || field || title) shade = 0.0;
 #if STYLE != 4
