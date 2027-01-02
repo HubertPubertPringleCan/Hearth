@@ -26,6 +26,8 @@ pub struct Toy {
     acting: bool,
     /// Wax: how hot. Hot wax rises. Koi: how far along the swing of the tail is.
     heat: f32,
+    /// Koi: how it bends, -1..1, into the turn it makes.
+    bend: f32,
     /// Blown by hand: no other comes in its place.
     extra: bool,
 }
@@ -74,7 +76,7 @@ impl Toys {
     fn add(&mut self, at: Vec2, vel: Vec2, r: f32) -> u32 {
         self.next += 1;
         let (seed, heat) = (self.roll(), self.roll());
-        self.all.push(Toy { id: self.next, at, vel, r, seed, hover: 0.0, act: 0.0, acting: false, heat, extra: false });
+        self.all.push(Toy { id: self.next, at, vel, r, seed, hover: 0.0, act: 0.0, acting: false, heat, bend: 0.0, extra: false });
         self.next
     }
 
@@ -109,7 +111,7 @@ impl Toys {
                     self.add(vec2(x, y), Vec2::ZERO, MAIL.y / ROWS);
                 }
                 Style::Koi => {
-                    let (r, turn) = (0.046 + 0.022 * b, a * 6.283);
+                    let (r, turn) = (0.060 + 0.028 * b, a * 6.283);
                     let y = 0.3 + 0.65 * ((i * 4 % n) as f32 + 0.5) / n as f32;
                     self.add(vec2(x, y), vec2(turn.cos(), turn.sin()) * 0.04, r);
                     // Every coat is there.
@@ -334,6 +336,15 @@ impl Toys {
                     wish += d.normalized() * 1.6 * (1.0 - d.length() / room);
                 }
             }
+            // Around the slabs, unless there's food: then the short way is under them.
+            if near.is_none_or(|n| n.1.length() >= 0.9) {
+                for (at, half) in slabs(wide) {
+                    let (d, room) = (t.at - at, half.max_elem() + t.r);
+                    if d.length() < room {
+                        wish += d.normalized() * 2.2 * (1.0 - d.length() / room);
+                    }
+                }
+            }
             // Not out of the pond, and not up the waterfall.
             let m = 0.10;
             wish.x += ((m - t.at.x).max(0.0) - (t.at.x - wide + m).max(0.0)) * 14.0;
@@ -351,6 +362,7 @@ impl Toys {
             t.vel = vec2(now.x * cos - now.y * sin, now.x * sin + now.y * cos) * go.max(0.012);
             t.at += t.vel * dt;
             t.at = vec2(t.at.x.clamp(-0.05, wide + 0.05), t.at.y.clamp(-0.05, 1.05));
+            t.bend += ((want * 1.4).clamp(-1.0, 1.0) - t.bend) * (2.5 * dt).min(1.0);
             t.heat = (t.heat + dt * (2.2 + t.vel.length() * 75.0)) % std::f32::consts::TAU;
         }
         self.all.retain(|t| !t.is_food() || (t.act < 1.0 && !eaten.contains(&t.id)));
@@ -415,7 +427,11 @@ impl Toys {
         Packed {
             // (A koi has the swing of its tail in place of the hover.)
             a: self.all.iter().take(MOST).flat_map(|t| [t.at.x, t.at.y, t.r, if self.style == Some(Style::Koi) { t.heat } else { t.hover }]).collect(),
-            b: self.all.iter().take(MOST).flat_map(|t| [t.vel.x, t.vel.y, t.seed, t.act]).collect(),
+            b: self.all.iter().take(MOST).flat_map(|t| {
+                // (And the way it bends in place of its speed.)
+                let v = if self.style == Some(Style::Koi) { t.vel.normalized() * (2.0 + t.bend) } else { t.vel };
+                [v.x, v.y, t.seed, t.act]
+            }).collect(),
         }
     }
 }
@@ -426,14 +442,30 @@ impl Toy {
     }
 }
 
-/// The koi pond's walkway and rocks: food that lands there would be out of reach.
-fn on_land(p: Vec2, wide: f32) -> bool {
-    (p.x - walkway(p.y, wide)).abs() < 0.07 || (p.x < 0.40 && p.y < 0.18)
+/// The koi pond's path of slabs (the shader has the same): how far each one's middle is beside the
+/// path's line, how far down, and half its size.
+const SLABS: [(f32, f32, f32, f32); 11] = [
+    (-0.045, -0.005, 0.100, 0.058),
+    (0.030, 0.128, 0.082, 0.056),
+    (-0.070, 0.262, 0.112, 0.062),
+    (0.035, 0.392, 0.070, 0.048),
+    (0.085, 0.500, 0.094, 0.056),
+    (-0.020, 0.632, 0.110, 0.064),
+    (-0.075, 0.765, 0.064, 0.046),
+    (0.020, 0.872, 0.100, 0.058),
+    (0.075, 1.000, 0.090, 0.054),
+    (0.140, 0.715, 0.034, 0.025),
+    (-0.150, 0.400, 0.037, 0.027),
+];
+
+/// Where the slabs are in a window this wide: the middle and half the size.
+fn slabs(wide: f32) -> impl Iterator<Item = (Vec2, Vec2)> {
+    SLABS.iter().map(move |&(x, y, w, h)| (vec2(wide * (0.80 + 0.125 * y) + x, y), vec2(w, h)))
 }
 
-/// Where the middle of the walkway is (the shader has the same).
-fn walkway(y: f32, wide: f32) -> f32 {
-    wide * (0.80 + 0.125 * y)
+/// Food that lands on the pond's slabs or rocks would be out of reach.
+fn on_land(p: Vec2, wide: f32) -> bool {
+    slabs(wide).any(|(at, half)| ((p - at) / half).length() < 1.12) || (p.x < 0.40 && p.y < 0.18)
 }
 
 #[derive(Clone, Default)]
@@ -555,8 +587,8 @@ mod tests {
         let (s, mut t) = (Style::Koi, Toys::default());
         t.step(s, W, 0.0, Hand::default());
         let n = t.all.len();
-        // On the walkway, on the rocks, or under a card: nothing is dropped.
-        for (at, free) in [(vec2(walkway(0.5, W), 0.5), true), (vec2(0.2, 0.1), true), (vec2(0.7, 0.6), false)] {
+        // On a slab, on the rocks, or under a card: nothing is dropped.
+        for (at, free) in [(slabs(W).nth(4).unwrap().0, true), (vec2(0.2, 0.1), true), (vec2(0.7, 0.6), false)] {
             t.step(s, W, 0.016, Hand { at: Some(at), free, pressed: true, down: true });
             assert_eq!(t.all.len(), n);
         }

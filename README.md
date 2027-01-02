@@ -42,7 +42,7 @@ The 🎨 button at the bottom left changes how the whole app looks and moves:
 - **Y2K Chrome:** liquid metal, gel buttons and sparkles.
 - **Retro 95:** chunky grey windows over a pixel sky with flying mail. Drag and throw the letters, or click one to read it.
 - **Lava Lamp:** warm wax that you can drag, throw and split with a click. Small lumps melt together again.
-- **Koi Pond:** a pond in a hotel lobby, with a small waterfall and a walkway over the water. Click the water to drop food, and the koi come for it.
+- **Koi Pond:** a dark pond in a hotel lobby, with a small waterfall and a path of pale stone slabs lit by candles. Click the water to drop food, and the koi come for it.
 - **Classic:** plain and dark, or anything you like: every colour, the background, corners, outlines, font and sizes can be changed in Settings → Appearance. Save your looks there under a name to switch between them.
 
 Settings → Appearance shows them all moving, and has an accent colour for each. Only you see your choice. Servers and profiles with a look of their own keep it, unless you turn that off there. Everything rests while you're in another window or watching a stream; "Moving backgrounds and effects" stops it altogether.

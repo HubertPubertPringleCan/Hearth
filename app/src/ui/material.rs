@@ -60,6 +60,9 @@ struct Gl {
     scenes: HashMap<usize, glow::Program>,
     surfaces: HashMap<usize, glow::Program>,
     canvas: Option<(Style, Canvas)>,
+    /// What never moves in a scene, painted once per size: for the window and for the small picture.
+    still: HashMap<bool, [Canvas; 2]>,
+    still_program: Option<glow::Program>,
 }
 
 /// How things are this frame.
@@ -121,7 +124,7 @@ impl Gl {
         if let Some(p) = self.scenes.get(&(s as usize)) {
             return Ok(*p);
         }
-        let p = unsafe { program(gl, Self::header(gl)?, "scene", &format!("{}{}", scenes::COMMON, s.scene()))? };
+        let p = unsafe { program(gl, Self::header(gl)?, "scene", &format!("{}{}{}", scenes::COMMON, scenes::MAIN, s.scene()))? };
         self.scenes.insert(s as usize, p);
         Ok(p)
     }
@@ -133,6 +136,34 @@ impl Gl {
         let p = unsafe { program(gl, Self::header(gl)?, "surface", &format!("#define STYLE {}\n{}", s as usize, scenes::SURFACE))? };
         self.surfaces.insert(s as usize, p);
         Ok(p)
+    }
+
+    /// The koi pond's bottom, rocks and path, ready to be looked up.
+    unsafe fn paint_still(&mut self, gl: &glow::Context, size: (i32, i32), small: bool) -> Result<(), String> {
+        unsafe {
+            if self.still.get(&small).is_none_or(|c| c[0].size != size) {
+                for c in self.still.remove(&small).into_iter().flatten() {
+                    c.delete(gl);
+                }
+                let p = match self.still_program {
+                    Some(p) => p,
+                    None => *self.still_program.insert(program(gl, Self::header(gl)?, "still", &format!("{}{}", scenes::COMMON, scenes::KOI_STILL))?),
+                };
+                let to = [Canvas::new(gl, size, false)?, Canvas::new(gl, size, false)?];
+                gl.use_program(Some(p));
+                gl.bind_vertex_array(Some(self.vao));
+                gl.viewport(0, 0, size.0, size.1);
+                gl.disable(glow::BLEND);
+                gl.disable(glow::SCISSOR_TEST);
+                for (i, c) in to.iter().enumerate() {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(c.fbo));
+                    set(gl, p, &[("u_flip", &[1.0]), ("u_aspect", &[size.0 as f32 / size.1 as f32]), ("u_part", &[i as f32])]);
+                    gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                }
+                self.still.insert(small, to);
+            }
+            Ok(())
+        }
     }
 
     /// Draw a style's scene to where it's bound: the whole of `viewport`.
@@ -150,6 +181,12 @@ impl Gl {
                 gl.uniform_4_f32_slice(gl.get_uniform_location(p, "u_toy2").as_ref(), &toys.b);
             }
             set(gl, p, &[("u_count", &[(toys.a.len() / 4) as f32])]);
+            if let (Style::Koi, Some(still)) = (s, self.still.get(&(flip < 0.0))) {
+                for (i, c) in still.iter().enumerate() {
+                    gl.active_texture(glow::TEXTURE0 + i as u32);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(c.tex));
+                }
+            }
             gl.disable(glow::BLEND);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             Ok(())
@@ -282,11 +319,12 @@ impl Material {
             let mut draw = || -> Result<(), String> {
                 let mut cell = cell.lock().unwrap();
                 if cell.is_none() {
-                    *cell = Some(Gl { vao: gl.create_vertex_array()?, scenes: HashMap::new(), surfaces: HashMap::new(), canvas: None });
+                    *cell = Some(Gl { vao: gl.create_vertex_array()?, scenes: HashMap::new(), surfaces: HashMap::new(), canvas: None, still: HashMap::new(), still_program: None });
                 }
                 let g = cell.as_mut().unwrap();
                 // Two thirds of the window's pixels are plenty for something this soft.
-                let k = (1600.0 / w.max(h) as f32).min(0.67);
+                // (Not for the pond: that's full of small things.)
+                let k = if s == Style::Koi { (2200.0 / w.max(h) as f32).min(1.0) } else { (1600.0 / w.max(h) as f32).min(0.67) };
                 let size = (((w as f32 * k) as i32).max(8), ((h as f32 * k) as i32).max(8));
                 let fits = g.canvas.as_ref().is_some_and(|(of, c)| *of == s && c.size == size);
                 if !fits {
@@ -296,6 +334,9 @@ impl Material {
                     g.canvas = Some((s, Canvas::new(gl, size, false)?));
                 }
                 if !fits || !still {
+                    if s == Style::Koi {
+                        g.paint_still(gl, size, false)?;
+                    }
                     let c = &g.canvas.as_ref().unwrap().1;
                     let (to, tex) = (c.fbo, c.tex);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(to));
@@ -337,11 +378,22 @@ impl Material {
             let gl = painter.gl();
             let fbo = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
             let mut cell = cell.lock().unwrap();
-            let Some(g) = cell.get_or_insert_with(|| Gl { vao: gl.create_vertex_array().unwrap(), scenes: HashMap::new(), surfaces: HashMap::new(), canvas: None }).into() else { return };
+            let Some(g) = cell.get_or_insert_with(|| Gl { vao: gl.create_vertex_array().unwrap(), scenes: HashMap::new(), surfaces: HashMap::new(), canvas: None, still: HashMap::new(), still_program: None }).into() else { return };
             // (Worked out here, since egui's own is cut off at the window's edge.)
             let u = info.pixels_per_point;
             let at = [(rect.left() * u) as i32, info.screen_size_px[1] as i32 - (rect.bottom() * u) as i32, (rect.width() * u) as i32, (rect.height() * u) as i32];
-            if let Err(e) = g.draw_scene(gl, s, at, rect, m, &toys, -1.0) {
+            let mut draw = || {
+                if s == Style::Koi {
+                    let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+                    g.paint_still(gl, (at[2].max(8), at[3].max(8)), true)?;
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, fbo);
+                    if scissor {
+                        gl.enable(glow::SCISSOR_TEST);
+                    }
+                }
+                g.draw_scene(gl, s, at, rect, m, &toys, -1.0)
+            };
+            if let Err(e) = draw() {
                 broken.store(true, Relaxed);
                 crate::settings::log_line(&format!("styles: {e}"));
             }
